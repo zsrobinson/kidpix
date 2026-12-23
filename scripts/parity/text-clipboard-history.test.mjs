@@ -5,9 +5,13 @@ import { createScene } from '../../src/scene.js';
 // Minimal DOM protocol, deliberately independent of the range/history adapter.
 // Real browser focus/default editing and rendering remain in deferred specs.
 class Element extends EventTarget {
-  constructor(doc, name='DIV') { super(); this.ownerDocument=doc; this.nodeType=1; this.nodeName=name; this.childNodes=[];this.dataset={};this.style={};this.classList={add(){},contains:()=>false}; }
+  constructor(doc, name='DIV') { super(); this.ownerDocument=doc; this.nodeType=1; this.nodeName=name; this.childNodes=[];this.dataset={};this.style={};this.classList={add(){},toggle(){},contains:()=>false}; }
   get children(){return this.childNodes.filter(n=>n.nodeType===1);}
-  append(n){this.childNodes.push(n);n.parentNode=this;}
+  append(n){this.insertBefore(n,null);}
+  insertBefore(n,next){n.parentNode?.childNodes.includes(n)&&n.remove?.();const at=next?this.childNodes.indexOf(next):this.childNodes.length;this.childNodes.splice(at,0,n);n.parentNode=this;}
+  remove(){const kin=this.parentNode?.childNodes;kin?.splice(kin.indexOf(this),1);this.parentNode=null;}
+  get firstChild(){return this.childNodes[0]??null;}
+  get nextSibling(){const kin=this.parentNode?.childNodes;return kin?.[kin.indexOf(this)+1]??null;}
   replaceChildren(...nodes){this.childNodes=[];nodes.forEach(n=>this.append(n));}
   setAttribute(){}
   set textContent(data){this.replaceChildren(); const n={nodeType:3,nodeName:'#text',data,length:data.length,parentNode:this};this.append(n);}

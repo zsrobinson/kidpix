@@ -1400,21 +1400,6 @@ export function createPaint(canvas, hooks = {}) {
     return true
   }
 
-  async function loadImage(asset) {
-    if (prediction) { clearPrediction(); render() }
-    if (pageOperation) return false
-    const request = ++updateId
-    const image = await loadAsset(asset)
-    if (request !== updateId || !image) return false
-    cancel()
-    const before = snapshot()
-    const dimensions = mediaSize(image)
-    const scale = Math.min(width / dimensions.width, height / dimensions.height)
-    placeImage(art, image, { width: dimensions.width * scale, height: dimensions.height * scale })
-    remember(before, 'import')
-    return true
-  }
-
   function save({ raw = false } = {}) {
     return {
       version: 1,
@@ -1600,7 +1585,6 @@ export function createPaint(canvas, hooks = {}) {
     setForeground: asset => setLayer('foreground', asset),
     setPaper: asset => setLayer('paper', asset),
     placeAsset,
-    loadImage,
     placeText,
     getColorAt,
     renderTo: compose,

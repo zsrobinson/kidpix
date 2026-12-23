@@ -755,7 +755,7 @@ export function createScene(root, surface, onChange) {
         kind: asset.mediaType === 'video' || /\.(mp4|webm|mov)$/i.test(asset.src) ? 'video' : 'image',
         src: asset.src, thumbnail: asset.thumbnail, animation: asset.animation, rightSrc: asset.rightSrc, name: asset.name,
         ...asset.rightAnimation && { rightAnimation: asset.rightAnimation },
-        x: full ? 0 : point.x - width / 2, y: full ? 0 : point.y - height / 2, width, height,
+        ...asset.box ?? { x: full ? 0 : point.x - width / 2, y: full ? 0 : point.y - height / 2, width, height },
       });
       changed(prior);
       // A new animation or movie shows itself once.

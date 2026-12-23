@@ -24,6 +24,7 @@ import { createPronunciations } from './pronunciations.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
 import { askDocument, askFlatten, askFrame, askLetters, askName, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel } from './native-dialogs.js';
 import { createMyMedia } from './my-media.js';
+import { askImport, placedGraphic, placedPage } from './import-picture.js';
 import { createSoundRecorder } from './sound-recorder.js';
 import { createClipboard, createLetters, leavesMenu, letterName, letterSize, letterTray, shutToKids } from './small-kids.js';
 import { createTrayArrows, wrapRow } from './tray-arrows.js';
@@ -2444,21 +2445,32 @@ app.addEventListener('change', async event => {
     target.value = '';
     if (!file) return;
     try {
-      const src = await readData(file);
-      if (generation !== pictureGeneration || firehose.busy) return;
-      if (importKind === 'image') {
-        await paint.loadImage(src);
+      const kind = importKind, group = `${kind}s`, name = file.name.replace(/\.[^.]+$/, '');
+      let src = await readData(file), how, keep = true;
+      const stale = () => generation !== pictureGeneration || firehose.busy;
+      if (stale()) return;
+      const image = kind === 'image' || kind === 'background' ? new Image() : null;
+      if (image) { image.src = src; await image.decode(); }
+      if (kind !== 'movie') {
+        const answer = await askImport({ kind, name, src, image });
+        if (!answer || stale()) return;
+        ({ how, keep } = answer);
+      }
+      if (kind === 'image') {
+        await applyAsset({ id: makeId(), name, group: 'stickers', ...placedGraphic(image, how, file.type) });
         return;
       }
-      const group = `${importKind}s`;
+      if (kind === 'background') src = placedPage(image, how);
       const item = {
-        id: makeId(), name: file.name, group, src, personal: true,
-        thumbnail: importKind === 'background' ? src : importKind === 'sound' ? original('ui/packs/imported-sound.webp') : await posterOf(src),
-        mediaType: { sound: 'audio', movie: 'video', background: 'image' }[importKind],
+        id: makeId(), name, group, src, personal: true,
+        thumbnail: kind === 'background' ? src : kind === 'sound' ? original('ui/packs/imported-sound.webp') : await posterOf(src),
+        mediaType: { sound: 'audio', movie: 'video', background: 'image' }[kind],
       };
-      myMedia.add(item);
-      state.selectedAsset = item;
-      if (libKeys.has(state.tray) && libraryKey() === group) showMine(item);
+      if (keep) {
+        myMedia.add(item);
+        state.selectedAsset = item;
+        if (libKeys.has(state.tray) && libraryKey() === group) showMine(item);
+      }
       await applyAsset(item);
     } catch { showStatus('Could not open that file.'); }
   }

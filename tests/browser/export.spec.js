@@ -31,8 +31,8 @@ const watch = (page, bytes, type, times) => page.evaluate(async ([data, type, ti
   for (const time of times) {
     video.currentTime = time; await once('seeked');
     context.drawImage(video, 10, 10, 20, 20, 0, 0, 1, 1);
-    const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
-    seen.push(red > 150 && green < 90 ? 'red' : blue > 150 && red < 90 ? 'blue' : `${red},${green},${blue}`);
+    const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+    seen.push(red > 150 && green < 90 ? 'red' : blue > 150 && red < 90 ? 'blue' : `${red},${green},${blue},${alpha}`);
   }
   return { duration: video.duration, width: video.videoWidth, height: video.videoHeight, seen };
 }, [bytes.toString('base64'), type, times]);

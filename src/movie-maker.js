@@ -172,7 +172,10 @@ export function makeMovie({ reels, soundtrack = null, background = '#000', stere
         if (signal?.aborted) throw stopped();
         const share = (index + 1) / reels.length, total = current.seconds + (reel.transition === undefined ? 0 : TRANSITION_MS / 1000);
         const report = seconds => onProgress(Math.min(1, share - (1 - seconds / total) / reels.length));
+        const effect = reel.transition === undefined ? null : chosen(reel.transition);
         if (!recorder) {
+          // A movie that starts without a transition starts on its picture, however slow the first frames are.
+          if (effect === null || effect === 30) { show(current, eyes); print(); }
           const stream = new MediaStream([...screen.captureStream(30).getVideoTracks(), ...mixed.stream.getAudioTracks()]);
           recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: small ? 1e6 : 8e6, audioBitsPerSecond: 128000 });
           recorder.addEventListener('dataavailable', event => { if (event.data.size) chunks.push(event.data); });
@@ -181,7 +184,6 @@ export function makeMovie({ reels, soundtrack = null, background = '#000', stere
           if (song) start(song, { loop: true });
         } else await go();
         let spent = 0;
-        const effect = reel.transition === undefined ? null : chosen(reel.transition);
         const wave = reel.wave?.();
         if (wave) start(await listen(wave), { gain: .65 });
         if (effect !== null && effect !== 30) {

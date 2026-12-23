@@ -522,7 +522,8 @@ export function openSpelling({ next, change, learn }) {
         list.scrollTop = 0;
         field.value = found.suggestions[0] ?? found.word;
         ui.dialog.classList.toggle('below', found.above);
-        if (typesFirst()) field.select();
+        // Enter changes the word again, whichever button was pressed last.
+        if (typesFirst()) field.select(); else { rest(ui.dialog); ui.dialog.focus(); }
       };
       const apply = () => { change(field.value.trim()); show(); };
       const optionAt = event => event.target.closest('[role="option"]');
@@ -540,7 +541,7 @@ export function openSpelling({ next, change, learn }) {
         button.addEventListener('click', run);
         side.append(button);
       }
-      if (typesFirst()) field.setAttribute('autofocus', ''); else rest(ui.dialog);
+      if (typesFirst()) field.setAttribute('autofocus', '');
       ui.dialog.classList.add('spelling');
       ui.enter = apply;
       form.append(fields, side);

@@ -30,6 +30,7 @@ export function openDocuments(indexedDB = globalThis.indexedDB) {
   return {
     read: key => run('readonly', documents => documents.get(key)),
     write: (key, value) => run('readwrite', documents => documents.put(value, key)),
+    remove: key => run('readwrite', documents => documents.delete(key)),
   };
 }
 

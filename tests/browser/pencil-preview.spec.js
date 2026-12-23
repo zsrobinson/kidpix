@@ -66,13 +66,12 @@ test('saved picture, New, Open and history do not contain or reset browser choic
   }
   await menu(page, 'File'); await page.locator('#menu-items [data-action="save"]').click();
   const downloadPromise = page.waitForEvent('download');
-  await page.locator('#dialog-actions').getByRole('button', { name: 'Save Picture', exact: true }).click();
+  await page.locator('#dialog-actions').getByRole('button', { name: 'Save to a File', exact: true }).click();
   const download = await downloadPromise;
   const content = await readFile(await download.path(), 'utf8');
   expect(content).not.toMatch(/pencil.?preview|prediction/i);
   const savedInk = await c.evaluate(canvas => canvas.toDataURL());
   await menu(page, 'File'); await page.locator('#menu-items [data-action="new"]').click();
-  await page.locator('#dialog-actions').getByRole('button', { name: 'New Picture', exact: true }).click();
   await expect(choice(page)).toHaveAttribute('aria-checked', 'true');
   await page.locator('#picture-file').setInputFiles({ name: 'roundtrip.kidpix-web', mimeType: 'application/json', buffer: Buffer.from(content) });
   await expect(choice(page)).toHaveAttribute('aria-checked', 'true');
@@ -92,20 +91,20 @@ test('existing ON and denied writes preserve this session choice',async({page})=
 
 test.describe('preview input ownership',()=>{
  test.use({hasTouch:true});
- test('OFF never reads estimate API, held paper rejects a competing switch touch',async({page})=>{
+ test('OFF never reads estimate API, and a held pen keeps the menus shut',async({page})=>{
   await page.addInitScript(()=>{
    window.estimateReads=0;
    Object.defineProperty(PointerEvent.prototype,'getPredictedEvents',{configurable:true,get(){window.estimateReads++;return ()=>[];}});
   });
-  await ready(page);await menu(page);
+  await ready(page);
   async function send(type,x){await page.locator('#paper-canvas').evaluate((canvas,{type,x})=>{
    canvas.setPointerCapture=()=>{};
    const box=canvas.getBoundingClientRect();canvas.dispatchEvent(new PointerEvent(type,{pointerId:77,pointerType:'pen',button:0,buttons:type==='pointerup'?0:1,pressure:.5,clientX:box.x+x*box.width/720,clientY:box.y+150*box.height/542,bubbles:true}));
   },{type,x});}
   await send('pointerdown',20);await send('pointermove',45);
   expect(await page.evaluate(()=>estimateReads)).toBe(0);
-  await choice(page).tap();await expect(choice(page)).toHaveAttribute('aria-checked','false');
-  await send('pointerup',45);await choice(page).tap();await expect(choice(page)).toHaveAttribute('aria-checked','true');
+  const trigger=await page.getByRole('button',{name:'Show menus'}).boundingBox();await page.touchscreen.tap(trigger.x+trigger.width/2,trigger.y+trigger.height/2);await expect(page.locator('#menu-items')).toBeHidden();
+  await send('pointerup',45);await menu(page);await choice(page).tap();await expect(choice(page)).toHaveAttribute('aria-checked','true');
   await send('pointerdown',20);await send('pointermove',45);await send('pointerup',45);
   expect(await page.evaluate(()=>estimateReads)).toBe(1);
  });

@@ -39,7 +39,9 @@ export function createSoundEngine({ Context, load, target } = {}) {
       if (!Context) return;
       if (context) decoded(url); else bytes(url);
     },
-    play(url, { loop = false, volume = 1 } = {}) {
+    muted: false,
+    play(url, { loop = false, volume = 1, always = false } = {}) {
+      if (this.muted && !always) volume = 0;
       let source = null, gain = null, stopped = false;
       const handle = {
         url, loop,

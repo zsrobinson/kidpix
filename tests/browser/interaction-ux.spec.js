@@ -261,7 +261,7 @@ test('modal Cancel and Escape preserve edits while background controls stay out 
     await trigger.click();
     const dialog = page.locator('#dialog');
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole('heading')).toHaveText('Create a new picture?');
+    await expect(dialog.getByRole('heading')).toHaveText('Save Picture');
     const focusedActions = new Set();
     for (let i = 0; i < 6; i++) {
       await page.keyboard.press('Tab');
@@ -274,7 +274,7 @@ test('modal Cancel and Escape preserve edits while background controls stay out 
       expect(focus.allowed, 'Tab never enters an inert picture control').toBe(true);
       if (focus.label) focusedActions.add(focus.label);
     }
-    expect([...focusedActions].sort()).toEqual(['Cancel', 'New Picture']);
+    expect([...focusedActions].sort()).toEqual(['Cancel', "Don't Save", 'Save']);
     await title(page).evaluate(node => node.focus());
     await expect(title(page)).not.toBeFocused();
     if (dismissal === 'Cancel') await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();

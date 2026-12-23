@@ -4,7 +4,13 @@
 const playback = new WeakMap();
 const terminalEvents = ['ended', 'error', 'pause', 'abort', 'emptied'];
 
-export function playUiAudio(audio) {
+// With tool sounds off a cue still runs, silently, so whatever waits for it goes on.
+let silent = false;
+export const setToolSounds = on => { silent = !on; };
+export const toolSoundsOff = () => silent;
+
+export function playUiAudio(audio, { always = false } = {}) {
+  if (silent && !always) audio.muted = true;
   let result;
   try { result = audio.play(); } catch (error) { result = Promise.reject(error); }
   const promise = Promise.resolve(result);

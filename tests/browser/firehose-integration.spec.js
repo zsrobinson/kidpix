@@ -42,7 +42,7 @@ async function pixel(page, selector, x = 1, y = 540) {
 async function save(page) {
   await page.locator('#hit-layer [data-action="save"]').evaluate(b => b.click());
   const download = page.waitForEvent('download');
-  await page.locator('#dialog-actions').getByRole('button', { name: 'Save Picture', exact: true }).evaluate(b => b.click());
+  await page.locator('#dialog-actions').getByRole('button', { name: 'Save to a File', exact: true }).evaluate(b => b.click());
   const d = await download; const stream = await d.createReadStream(); const parts = [];
   for await (const part of stream) parts.push(part);
   return JSON.parse(Buffer.concat(parts).toString());

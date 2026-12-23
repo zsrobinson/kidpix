@@ -62,6 +62,8 @@ async function pixels(page,name) {
 }
 async function fixture(page,count=3,mockAudio=true) {
   await page.routeWebSocket(/ws:\/\/[^/]+/, socket=>socket.close());
+  // A help tag would cover the arrows being compared.
+  await page.addInitScript(()=>localStorage.setItem('kidpix.preferences','{"helpTags":false}'));
   if(mockAudio) await page.addInitScript(()=>{window.categoryAudio=[];window.Audio=class extends EventTarget {constructor(src){super();this.ended=true;this.src=src;}play(){window.categoryAudio.push(this.src);return Promise.resolve();}pause(){}};});
   await page.route('**/original/catalog.json*',async route=>{
     const response=await route.fetch(),catalog=await response.json();
@@ -268,11 +270,11 @@ test('category changes preserve ink, history, saved document and exported PNG',a
     await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();
     const {readFile}=await import('node:fs/promises');return readFile(await (await pending).path());
   }
-  const doc=JSON.parse(await download('Save Picture')),pngBefore=PNG.sync.read(await download('Export PNG'));
+  const doc=JSON.parse(await download('Save to a File')),pngBefore=PNG.sync.read(await download('Export PNG'));
   await page.getByRole('button',{name:'Backgrounds',exact:true}).click();await expect(actor(page)).toBeVisible();
   await control(page,'category-step:1').click();await page.locator('#category').selectOption('2');
   expect(await paper.evaluate(c=>c.toDataURL())).toBe(ink);expect(await page.locator('[data-action="undo"]').first().getAttribute('aria-disabled')).toBe(history);
-  expect(JSON.parse(await download('Save Picture'))).toEqual(doc);expect(PNG.sync.read(await download('Export PNG')).data.equals(pngBefore.data)).toBe(true);
+  expect(JSON.parse(await download('Save to a File'))).toEqual(doc);expect(PNG.sync.read(await download('Export PNG')).data.equals(pngBefore.data)).toBe(true);
   await page.locator('[data-action="undo"]').first().evaluate(b=>b.click());
   await expect.poll(()=>paper.evaluate(c=>c.toDataURL())).toBe(blank);
   await page.locator('[data-action="redo"]').first().evaluate(b=>b.click());

@@ -83,7 +83,7 @@ for (const [anchor,focus] of [[1,5],[5,1],[3,3]]) test(`voice selected object hi
   await click(page,'redo'); await expect(select(page)).toHaveValue('b');
   await page.locator('#paper-canvas').click({position:{x:420,y:320}});await page.locator('.object-text').last().fill('Other');
   await select(page).selectOption('c'); await page.locator('.object-text').first().focus();await expect(select(page)).toHaveValue('b');
-  const download=page.waitForEvent('download');await click(page,'save');await page.locator('#dialog-actions').getByRole('button',{name:'Save Picture',exact:true}).click();const saved=await download; const path=await saved.path();
+  const download=page.waitForEvent('download');await click(page,'save');await page.locator('#dialog-actions').getByRole('button',{name:'Save to a File',exact:true}).click();const saved=await download; const path=await saved.path();
   const doc=JSON.parse(readFileSync(path));expect(doc.objects.map(o=>o.voice)).toEqual(['b','c']);
   await page.locator('#picture-file').setInputFiles({name:'saved.kidpix-web',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(doc))});await page.locator('.object-text').first().focus();await expect(select(page)).toHaveValue('b');
   expect(await page.evaluate(()=>window.speechCalls)).toEqual([]);
@@ -217,7 +217,7 @@ for (const art of [true, false]) for (const action of ['bold', 'font-size-step:1
   await page.mouse.up();
   if (action === 'edit:cut') await expect(page.locator('.object-text')).toHaveCount(0);
   else if (action === 'bold') await expect(page.locator('.object-text')).toHaveCSS('font-weight', '700');
-  else await expect(page.locator('#font-size')).toHaveValue('36');
+  else await expect(page.locator('#font-size')).toHaveValue('72');
 });
 
 test('a deferred native-select change cannot apply the previous target after blur', async ({ page }) => {

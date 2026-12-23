@@ -1,5 +1,10 @@
-import { ensureFace, ensureTextFonts, assertTextFontsReady, bundledFaceStatus } from './bundled-fonts.js';
-import { playUiAudio } from './ui-audio.js';
+import { createNativeHelp } from './native-help.js';
+import { helpTopic } from './help-topics.js';
+import { createPreferences } from './preferences.js';
+import { askPreferences } from './preferences-dialog.js';
+import { soundEngine } from './sound-engine.js';
+import { ensureFace, resolveBundledFace, ensureTextFonts, assertTextFontsReady, bundledFaceStatus } from './bundled-fonts.js';
+import { playUiAudio, setToolSounds } from './ui-audio.js';
 import { createSpeechCoordinator } from './speech-coordinator.js';
 import { VOICE_STEPPERS, voiceStep, voiceOptions, createVoiceCatalog } from './text-voices.js';
 import { createFirehoseOperation } from './firehose-operation.js';
@@ -14,6 +19,10 @@ import { createPencilPreviewPreference } from './pencil-preview-preference.js';
 import { createScene, placedSize } from './scene.js';
 import { attachLibraryDrag } from './library-drag.js';
 import { createAutosave, openDocuments } from './autosave.js';
+import { createDocumentLibrary, keepStorage } from './my-documents.js';
+import { askDocument, createHeading, framePanel, framePill } from './native-dialogs.js';
+import { createTrayArrows, wrapRow } from './tray-arrows.js';
+import { createSlideRoom, thumbnailOf } from './slide-room.js';
 import { makeId } from './id.js';
 import { readData, recordMedia } from './recording.js';
 import { editStamp, cancelStampEditor } from './native-stamp-editor.js';
@@ -43,8 +52,8 @@ const state = {
   sizes: { draw: 8, paint: 8, mixer: 8, stamp: 8, eraser: 16 },
   drawStyle: 'freehand', selectionStyle: 'freehand', cookie: null, eraserShape: 'round', alt: false, page: 0, effect: 0,
   color: '#000000', category: 0, libraryPage: 0, media: 'sounds', stamp: null, libraryTab: null, selectedAsset: null,
-  font: 'Chalkboard, sans-serif', textSize: 32, bold: false, italic: false, underline: false, align: 'left', voice: '', playing: false,
-  extendedHelp: false, pickColor: false, backdrop: null, sound: null, narration: null,
+  font: 'Arial, Helvetica, sans-serif', textSize: 48, bold: false, italic: false, underline: false, align: 'left', voice: '', playing: false,
+  pickColor: false, backdrop: null, sound: null, narration: null,
 };
 let groups = {};
 let catalogStatus = 'Loading the original libraries…';
@@ -82,9 +91,21 @@ let toolRequest = 0;
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const button = (action, label, x, y, w, h, extra = '') =>
   `<button type="button" class="hit ${extra}" data-action="${action}" title="${label}" aria-label="${label}" style="${place(x, y, w, h)}"></button>`;
-const menu = (label, commands) => `<details><summary>${label}</summary><div>${commands.map(([action, title]) => {
+// Menus belong to the program, or to only one of its two zones.
+const applePlatform = /Mac|iP(ad|hone|od)/.test(navigator.platform);
+const menuKeys = {
+  new: 'N', open: 'O', save: 'S', 'save-as': '⇧S', print: 'P', undo: 'Z', redo: '⇧Z', 'edit:cut': 'X', 'edit:copy': 'C', 'edit:paste': 'V',
+  enlarge: 'L', preferences: ',', 'slide-new': 'N', 'slide-find': 'O', 'slide-save': 'S', 'slide-save-as': '⇧S', 'slide-print': 'P',
+};
+const menuKey = action => {
+  const key = menuKeys[action];
+  if (!key) return '';
+  return ` data-key="${applePlatform ? key.replace(/(⇧?)(.)/, '$1⌘$2') : key.replace(/(⇧?)(.)/, (_, shift, letter) => `Ctrl+${shift && 'Shift+'}${letter}`)}"`;
+};
+const menu = (label, commands, zone) => `<details${zone ? ` data-zone="${zone}"` : ''}><summary>${label}</summary><div>${commands.map(([action, title, only]) => {
+  if (action === '-') return `<hr${title ? ` data-zone="${title}"` : ''}>`;
   const preview = action === 'pencil-preview';
-  return `<button type="button" data-action="${action}"${preview ? ` role="switch" aria-checked="${pencilPreview.enabled}" aria-describedby="pencil-preview-help"` : ''}>${preview ? `<span aria-hidden="true" id="pencil-preview-check">${pencilPreview.enabled ? '✓' : '○'}</span> ` : ''}${title}</button>${preview ? '<p id="pencil-preview-help">Temporary browser estimates for supported pen/freehand Pencil only. May shift or do nothing without estimates.</p>' : ''}`;
+  return `<button type="button" data-action="${action}"${menuKey(action)}${only ? ` data-zone="${only}"` : ''}${preview ? ` role="switch" aria-checked="${pencilPreview.enabled}" aria-describedby="pencil-preview-help"` : ''}>${preview ? `<span aria-hidden="true" id="pencil-preview-check">${pencilPreview.enabled ? '✓' : '○'}</span> ` : ''}${title}</button>${preview ? '<p id="pencil-preview-help">Temporary browser estimates for supported pen/freehand Pencil only. May shift or do nothing without estimates.</p>' : ''}`;
 }).join('')}</div></details>`;
 
 app.innerHTML = `
@@ -100,6 +121,7 @@ app.innerHTML = `
           <canvas id="foreground" width="720" height="542" aria-hidden="true"></canvas>
           <canvas id="scene-effects" width="720" height="542" aria-hidden="true"></canvas>
         </div>
+        <output id="slide-count" aria-label="Current slide and number of slides"></output>
         <input id="picture-title" aria-label="Picture title" value="KidPix1" maxlength="55" spellcheck="false">
         <div id="hit-layer">
           ${toolGroups.map(([id, label, ...rect]) => button(`tray:${id}`, label, ...rect, 'side')).join('')}
@@ -112,51 +134,48 @@ app.innerHTML = `
         <div id="native-tool-motion" class="chrome" hidden></div>
         <div id="tray-buttons"></div>
         <div id="library-tray" hidden></div>
+        <div id="tray-arrows"></div>
         <div id="palette" hidden></div>
         <div id="paper-picker" hidden></div>
       </section>
-      <section id="slides" aria-label="Slide Show" hidden>
-        <div class="chrome" id="slide-chrome"></div>
-        <input id="slide-title" aria-label="Slide Show title" value="My Slide Show" maxlength="55">
-        <output id="slide-sound-title">No Sound</output>
-        <div id="slide-deck"></div>
-        <div id="slide-grid"></div>
-        ${button('slide-play', 'Play Slide Show', 846, 120, 87, 87)}
-        ${button('slide-save', 'Save Slide Show', 709, 134, 76, 59)}
-        ${button('slide-delete', 'Remove Slide', 800, 644, 121, 98)}
-        ${button('slide-new', 'Create New Slide Show', 80, 615, 109, 131)}
-        ${button('slide-sound', 'Choose Slide Show Sound', 289, 153, 31, 31)}
-        ${button('slide-sound-off', 'Remove Slide Show Sound', 472, 153, 31, 31)}
-        ${button('slide-up', 'Previous Slide Row', 679, 321, 37, 42)}
-        ${button('slide-down', 'Next Slide Row', 679, 363, 37, 42)}
-        ${button('slide-print', 'Print Selected Picture', 766, 260, 76, 59)}
-        ${button('slide-export', 'Export Selected Picture', 722, 201, 76, 59)}
-        ${button('paint-zone', 'Go to Paint Zone', 920, 621, 95, 60)}
-        ${button('slide-help', 'Slide Show Help', 954, 327, 36, 34)}
-      </section>
-      <div id="playback" hidden>
-        <div id="playback-picture">
-          <img id="slide-base" alt="">
-          <img id="slide-ink" alt="">
-          <div id="slide-objects"></div>
-          <img id="slide-front" alt="">
-        </div>
-        <button type="button" id="stop-slides" class="pill" data-action="stop-slides">Stop</button>
-      </div>
+      <section id="slides" aria-label="Slide Show" hidden></section>
       <nav id="menu" aria-label="Kid Pix menus">
         <button id="menu-trigger" type="button" aria-label="Show menus" aria-expanded="false" data-action="menu">▼</button>
         <div id="menu-items" hidden>
+          ${menu('File', [
+            ['new', 'New Picture', 'paint'], ['open', 'Open Picture…', 'paint'], ['slide-new', 'New Slide Show', 'slides'], ['slide-find', 'Open Slide Show…', 'slides'],
+            ['ideas', 'Idea Machine…', 'paint'], ['-'],
+            ['save', 'Save', 'paint'], ['save-as', 'Save As…', 'paint'], ['slide-save', 'Save', 'slides'], ['slide-save-as', 'Save As…', 'slides'],
+            ['export', 'Export PNG…', 'paint'], ['stereo', 'Export to 3D…', 'paint'], ['slide-file', 'Save to a File…', 'slides'], ['-'],
+            ['print', 'Print…', 'paint'], ['slide-print', 'Print…', 'slides'],
+          ])}
+          ${menu('Edit', [
+            ['undo', 'Undo'], ['redo', 'Redo'], ['-'], ['edit:cut', 'Cut'], ['edit:copy', 'Copy'], ['edit:paste', 'Paste'],
+            ['-', 'paint'], ['enlarge', 'Enlarge to Fill Canvas', 'paint'], ['clear', 'Erase Picture', 'paint'], ['-', 'slides'], ['slide-delete', 'Delete Slide', 'slides'],
+          ])}
+          ${menu('Import', [
+            ['import-background', 'Background…'], ['import-image', 'Graphic…'], ['import-movie', 'Movie File…'], ['record-video', 'Video Narration…'],
+            ['-'], ['import-sound', 'Sound…'], ['record-sound', 'Record Sound…'],
+          ], 'paint')}
+          ${menu('Paint Zone', [
+            ['make-sticker', 'Make Sticker'], ['flipbook', 'Add to Slide Show'], ['-'], ['play', 'Play Picture'], ['path', 'Path Animation Tool'], ['loop-path', 'Loop Path'], ['preview-object', 'Play Object'],
+            ['-'], ['pencil-preview', 'Pencil preview (experimental)'],
+          ], 'paint')}
+          ${menu('Slide Show', [
+            ['slide-play', 'Play Slide Show'], ['slide-loop', 'Loop (Play Continuously)'], ['slide-manual', 'Turn Manual Advance On'], ['-'],
+            ['slide-background', 'Change Background Color…'], ['slide-sound', 'Change Background Sound…'], ['slide-effect', 'Change Transition Effects…'], ['slide-advance', 'Page Advance Options…'], ['slide-audio', 'Audio Options…'], ['-'],
+            ['slide-load', 'Load Picture…'], ['slide-open', 'Edit Picture'], ['slide-blanks', 'Delete Blank Slides'],
+          ], 'slides')}
+          ${menu('Go', [['slideshow', 'Go to Slide Show', 'paint'], ['paint-zone', 'Go to Paint Zone', 'slides']])}
+          ${menu('Help', [['help', 'Extended Help'], ['help-tags', 'Turn Help Tags Off'], ['-'], ['preferences', 'Kid Pix Preferences…'], ['about', 'About Kid Pix 3D']])}
           <button type="button" data-action="menu-close" aria-label="Close menus">Close</button>
-          ${menu('File', [['new', 'New Picture'], ['open', 'Open Picture…'], ['save', 'Save Picture…'], ['export', 'Export PNG…'], ['ideas', 'Idea Machine…'], ['print', 'Print Picture…']])}
-          ${menu('Edit', [['undo', 'Undo'], ['redo', 'Redo'], ['edit:cut', 'Cut'], ['edit:copy', 'Copy'], ['edit:paste', 'Paste'], ['import-image', 'Import Image…']])}
-          ${menu('Paint Zone', [['make-sticker', 'Make Sticker'], ['pencil-preview', 'Pencil preview (experimental)'], ['play', 'Play Picture'], ['path', 'Path Animation Tool'], ['loop-path', 'Loop Path'], ['preview-object', 'Play Object'], ['enlarge', 'Enlarge to Fill Canvas'], ['record-video', 'Video Narration…'], ['record-sound', 'Record Sound…'], ['flipbook', 'Add Picture to Slide Show'], ['slideshow', 'Go to Slide Show'], ['clear', 'Erase Picture']])}
-          ${menu('Help', [['help', 'Extended Help'], ['about', 'About KID PIX 3D']])}
         </div>
       </nav>
       <output id="status" role="status" hidden></output>
     </div>
   </div>
-  <dialog id="dialog"><div id="dialog-body"></div><div id="dialog-actions" class="dialog-actions"></div></dialog>
+  <div id="playback" tabindex="-1" aria-label="Slide Show" hidden></div>
+  <dialog id="dialog" class="kid-panel"><div id="dialog-body"></div><div id="dialog-actions" class="dialog-actions"></div></dialog>
   <input type="file" id="picture-file" accept=".kidpix-web,.json,application/json" hidden>
   <input type="file" id="image-file" accept="image/*" hidden>
 `;
@@ -169,20 +188,40 @@ const foreground = $('#foreground').getContext('2d');
 const effects = $('#scene-effects').getContext('2d');
 const status = $('#status');
 const title = $('#picture-title');
-const dialog = $('#dialog');
+const dialog = framePanel($('#dialog'));
 const menuItems = $('#menu-items');
 if (typeof menuItems.showPopover === 'function') {
   menuItems.setAttribute('popover', 'manual');
   menuItems.classList.add('unscaled-menu');
 }
 
+// The original's menu bar runs across the top once the triangle is clicked.
+// A narrow window has no room for that, so there the menus fold out downwards.
+const menuBarWidth = 700;
+let menuPress = null;
+let slidOpen = null;
+const menuGroups = [...menuItems.querySelectorAll('details')];
+
 function positionMenu() {
   if (menuItems.hidden || !menuItems.classList.contains('unscaled-menu')) return;
   const view = window.visualViewport;
   const left = view?.offsetLeft ?? 0, top = view?.offsetTop ?? 0;
   const width = view?.width ?? innerWidth, height = view?.height ?? innerHeight;
-  menuItems.style.maxWidth = `${Math.max(0, width - 16)}px`;
   const anchor = $('#menu-trigger').getBoundingClientRect();
+  const zone = studio.getBoundingClientRect();
+  const bar = width >= menuBarWidth && zone.width >= menuBarWidth - 16;
+  if (menuItems.classList.toggle('menu-bar', bar)) {
+    const barLeft = Math.max(left, zone.left);
+    menuItems.style.maxWidth = '';
+    menuItems.style.maxHeight = '';
+    menuItems.style.left = `${barLeft}px`;
+    menuItems.style.top = `${anchor.bottom}px`;
+    menuItems.style.width = `${Math.min(left + width, zone.right) - barLeft}px`;
+    menuItems.style.setProperty('--menu-height', `${Math.floor(top + height - 8 - menuItems.getBoundingClientRect().bottom)}px`);
+    return;
+  }
+  menuItems.style.width = '';
+  menuItems.style.maxWidth = `${Math.max(0, width - 16)}px`;
   const belowTop = Math.max(Math.ceil(top + 8), Math.ceil(anchor.bottom + 8));
   const aboveBottom = Math.min(Math.floor(top + height - 8), Math.floor(anchor.top - 8));
   const belowSpace = Math.max(0, Math.floor(top + height - 8) - belowTop);
@@ -202,11 +241,71 @@ function setMenuOpen(open) {
   } else {
     if (menuItems.classList.contains('unscaled-menu') && menuItems.matches(':popover-open')) menuItems.hidePopover();
     menuItems.hidden = true;
+    for (const group of menuGroups) group.open = false;
   }
   $('#menu-trigger').setAttribute('aria-expanded', String(open));
 }
 
-menuItems.addEventListener('toggle', positionMenu, true);
+// A mouse gets rows the height of the original's; a finger or pen needs more.
+$('#menu-trigger').addEventListener('pointerdown', event => menuItems.classList.toggle('for-mouse', event.pointerType === 'mouse'));
+
+function openMenuGroup(chosen) {
+  for (const group of menuGroups) group.open = group === chosen;
+}
+
+menuItems.addEventListener('toggle', event => {
+  if (event.target.open) for (const group of menuGroups) if (group !== event.target) group.open = false;
+  positionMenu();
+}, true);
+menuItems.addEventListener('pointerover', event => {
+  const group = event.target.closest('summary')?.parentElement;
+  if (event.pointerType !== 'mouse' || !group || group.open || !menuItems.classList.contains('menu-bar')) return;
+  if (!menuGroups.some(item => item.open)) return;
+  openMenuGroup(group);
+  slidOpen = { group, at: event.timeStamp };
+});
+// Sliding onto a title opens it, so the click that follows must not close it.
+menuItems.addEventListener('click', event => {
+  const group = event.target.closest('summary')?.parentElement;
+  if (group && group === slidOpen?.group && event.timeStamp - slidOpen.at < 500) event.preventDefault();
+  if (group) slidOpen = null;
+});
+menuItems.addEventListener('keydown', event => {
+  const shown = menuGroups.filter(group => group.getClientRects().length);
+  const group = event.target.closest('details');
+  if (!group) return;
+  const entries = [...group.querySelectorAll('button:not(:disabled)')].filter(item => item.getClientRects().length);
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    const next = shown.at((shown.indexOf(group) + (event.key === 'ArrowRight' ? 1 : -1)) % shown.length);
+    if (group.open) openMenuGroup(next);
+    next.querySelector('summary').focus();
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    openMenuGroup(group);
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    const list = [...group.querySelectorAll('button:not(:disabled)')].filter(item => item.getClientRects().length);
+    const index = entries.indexOf(event.target);
+    list.at(index < 0 ? (step > 0 ? 0 : -1) : (index + step) % list.length)?.focus();
+  } else return;
+  event.preventDefault();
+  event.stopPropagation();
+});
+// A press anywhere else puts the menu bar away, and does nothing more.
+document.addEventListener('pointerdown', event => {
+  if (menuItems.hidden || event.target.closest?.('#menu')) return;
+  setMenuOpen(false);
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  menuPress = event.pointerId;
+}, { capture: true });
+for (const type of ['pointermove', 'pointerup', 'pointercancel', 'click']) window.addEventListener(type, event => {
+  if (menuPress === null) return;
+  if (type === 'click') menuPress = null;
+  else if (event.pointerId !== menuPress) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  // A drag ends without a click.
+  if (type === 'pointerup' || type === 'pointercancel') setTimeout(() => { menuPress = null; });
+}, { capture: true });
 new ResizeObserver(positionMenu).observe(menuItems);
 window.visualViewport?.addEventListener('resize', positionMenu);
 window.visualViewport?.addEventListener('scroll', positionMenu);
@@ -219,12 +318,16 @@ function showStatus(message, ms = 2200) {
 }
 
 function showDialog(heading, message, actions) {
-  $('#dialog-body').innerHTML = `<h2>${escape(heading)}</h2><p>${escape(message)}</p>`;
+  const words = document.createElement('p');
+  words.textContent = message;
+  $('#dialog-body').replaceChildren(createHeading(heading), words);
   const area = $('#dialog-actions');
   area.replaceChildren();
   for (const [label, run] of actions) {
     const control = document.createElement('button');
+    control.className = `pack-pill${label === 'Cancel' ? ' cancel' : ''}`;
     control.textContent = label;
+    framePill(control);
     control.addEventListener('click', () => {
       dialog.close();
       run?.();
@@ -236,10 +339,11 @@ function showDialog(heading, message, actions) {
 
 function showPicker(heading, items, onChoose) {
   const body = $('#dialog-body');
-  body.innerHTML = `<h2>${escape(heading)}</h2><div class="dialog-library"></div>`;
+  body.innerHTML = '<div class="dialog-library"></div>';
+  body.prepend(createHeading(heading));
   const area = $('#dialog-actions');
-  area.innerHTML = '<button type="button">Cancel</button>';
-  area.firstElementChild.onclick = () => dialog.close();
+  area.innerHTML = '<button type="button" class="pack-pill cancel">Cancel</button>';
+  framePill(area.firstElementChild).onclick = () => dialog.close();
   for (const item of items) {
     const control = document.createElement('button');
     control.type = 'button';
@@ -267,21 +371,37 @@ function scaleStudio() {
   viewport.style.width = `${1024 * scale}px`;
   viewport.style.height = `${768 * scale}px`;
   studio.style.transform = `scale(${scale})`;
+  document.documentElement.style.setProperty('--studio-scale', scale);
   positionMenu();
 }
 
 new ResizeObserver(scaleStudio).observe(app);
 scaleStudio();
 
+const documents = openDocuments();
+const savedWork = createDocumentLibrary({ documents });
+// Which saved picture the canvas came from; Save writes over it.
+let pictureId = null;
+// Changes since the picture was last saved, opened or begun.
+let unsaved = false;
+function pictureChanged() {
+  unsaved = true;
+  autosave.touch('picture');
+}
+const preferences = createPreferences({ onChange: () => syncPreferences() });
+Object.assign(state, { font: preferences.values.font, textSize: preferences.values.textSize });
 const autosave = createAutosave({
-  documents: openDocuments(),
-  capture: { picture: () => project({ raw: true }), slides: () => slideShow() },
+  documents,
+  capture: {
+    picture: () => ({ ...project({ raw: true }), documentId: pictureId, slideId: slideRoom.editing, unsaved }),
+    slides: () => ({ ...slideRoom.model.serialize(), saved: slideRoom.model.saved }),
+  },
   busy: () => interactionOwner(document).busy() || Boolean(firehose?.busy) || loadingProject,
 });
 
 function remember(entry) {
   if (loadingProject) return;
-  autosave.touch('picture');
+  pictureChanged();
   undoFaceRedo = false;
   undoStack.push(entry);
   if (undoStack.length > 32) undoStack.shift();
@@ -368,7 +488,7 @@ function history(direction, fromFace = false) {
     state.backdrop = entry[direction === 'undo' ? 'before' : 'after'];
   } else paint[direction]();
   target.push(entry);
-  autosave.touch('picture');
+  pictureChanged();
   if (fromFace) undoFaceRedo = direction === 'undo';
   syncHistory();
   if (state.tray === 'text') updateActionMotion();
@@ -378,9 +498,6 @@ const paperTextures = ['Smooth', 'Leaf', 'Stones', 'Fern', 'Swirl', 'Mosaic', 'W
 let uiSound;
 let faceAnimation;
 let undoAnimation;
-let slideSound;
-let slideTrack;
-let slidePicturePlayers = [];
 const swatch = new Image();
 swatch.onload = () => drawSwatch(state.color);
 swatch.src = original('ui/swatch-0.png');
@@ -570,8 +687,8 @@ function readText() {
   const payload = readPayload();
   speech.submit('TextRead', [{ ...payload, signature: JSON.stringify(payload) }]);
 }
-$('#objects').addEventListener('input', () => autosave.touch('picture'));
-title.addEventListener('input', () => autosave.touch('picture'));
+$('#objects').addEventListener('input', pictureChanged);
+title.addEventListener('input', pictureChanged);
 $('#objects').addEventListener('scenechange', () => { if (['text', 'grab'].includes(state.tray)) updateActionMotion(); });
 document.addEventListener('selectionchange', () => { if (state.tray === 'text') updateActionMotion(); });
 for (const type of ['pagehide', 'blur']) window.addEventListener(type, () => speech.retire('TextRead'));
@@ -740,6 +857,8 @@ const nativeCategoryMotion = createNativeCategoryMotion({
   readState: categoryMotionState, onActivate: action => activate(action),
 });
 
+const trayArrows = createTrayArrows({ layer: $('#tray-arrows') });
+
 function libraryKey() {
   if (state.tray === 'stamp') return 'stamps';
   if (state.tray === 'media') return state.media;
@@ -762,6 +881,14 @@ function showLibrary() {
   const row = items.slice(state.libraryPage * count, state.libraryPage * count + count);
   library.visibleItems = row;
   library.categories = categories;
+  library.pages = pages;
+  // Something is always chosen, starting with the first picture.
+  if (!state.selectedAsset && row.length) {
+    [state.selectedAsset] = row;
+    state.assetPicked = false;
+    if (key === 'stamps') [state.stamp] = row;
+  }
+  trayArrows.update({ action: 'lib-page', rows: nativeTray ? pages : 1 });
   if (nativeTray) {
     showOriginalLibrary(library, libraryManifest, nativeTray, {
       categories, key, categoryIndex: state.category, page: state.libraryPage, pages, row,
@@ -829,6 +956,7 @@ function showTray() {
       trayArt.src = original(`guide/${fallback}.png`);
     }
     trayArt.classList.remove('paper-tray');
+    trayArrows.update({ action: 'page', rows: nativeTray?.pages.length ?? 1 });
     const controls = view.controls.filter(({ action }) => !nativeTray || !['effect', 'page'].includes(action) && !(view.art === 'scissors' && action === 'style') && !(nativeTray.sizeEnabled === false && action === 'size'));
     layer.innerHTML = controls.map(({ action, value, label, x, y, w, h, selected }) =>
       button(`${action}:${value}`, label, 113 + x / 2, 608 + y / 2, w / 2, h / 2, 'tray-hit')
@@ -853,8 +981,6 @@ function showTray() {
           control.style.setProperty('--option-selected', originalCssUrl('ui/trays/icons/option-frame-740.png'));
         }
       }
-      if (state.page > 0) layer.insertAdjacentHTML('beforeend', button('page:-1', 'Previous row', 872, 643, 42, 33));
-      if (state.page < nativeTray.pages.length - 1) layer.insertAdjacentHTML('beforeend', button('page:1', 'Next row', 872, 700, 42, 33));
     }
     if (state.tray === 'text') {
       layer.innerHTML += `
@@ -885,7 +1011,7 @@ function showTray() {
     }
     if (nativeDraw) disconnectTraySprites = renderNativeDrawing($('#native-draw'), nativeUi, state, layer);
     else if (nativeUi && nativeTray && nativeTray.sizeEnabled !== false && ['paint', 'mixer', 'eraser'].includes(state.tray)) {
-      disconnectTraySprites = renderNativeSizes(layer, nativeUi, state.sizes[state.tray]);
+      disconnectTraySprites = renderNativeSizes(layer, nativeUi, state.tools[state.tray] === 'big' ? null : state.sizes[state.tray]);
     }
   }
   for (const control of app.querySelectorAll('.side')) {
@@ -1170,7 +1296,7 @@ app.addEventListener('pointerdown', event => {
 }, { capture: true });
 canvas.addEventListener('click', event => {
   const item = state.selectedAsset;
-  if (tapPlaces && item?.src && ['stickers', 'toons', 'movies'].includes(item.group) && libKeys.has(state.tray)) placeAt(item, event);
+  if (tapPlaces && state.assetPicked && item?.src && ['stickers', 'toons', 'movies'].includes(item.group) && libKeys.has(state.tray)) placeAt(item, event);
 });
 
 canvas.addEventListener('pointerdown', event => {
@@ -1251,8 +1377,8 @@ function playPicture(next = !state.playing) {
   if (next) {
     soundPreview?.pause();
     stopTracks(picturePlayers);
-    picturePlayers = playTracks(state.sound, state.narration);
-    speech.submit('PicturePlay', scene.speechPayloads());
+    if (preferences.values.addedSounds) picturePlayers = playTracks(state.sound, state.narration);
+    if (preferences.values.readText) speech.submit('PicturePlay', scene.speechPayloads());
     showStatus('Playing picture. Press Play or Esc to stop.');
   } else {
     soundPreview?.pause();
@@ -1301,6 +1427,9 @@ function freshPicture() {
   redoStack.length = 0;
   syncHistory();
   title.value = 'KidPix1';
+  pictureId = null;
+  unsaved = false;
+  slideRoom.forget();
   autosave.touch('picture');
   selectTray('draw');
 }
@@ -1443,22 +1572,6 @@ async function savePng(name, source) {
   download(filename, blob);
 }
 
-function slideShow() {
-  return {
-    version: 1, format: 'kidpix-web-slides', title: $('#slide-title').value, slides, sound: slideSound, transitions: slideTransitions,
-  };
-}
-
-function openSlideShow(data) {
-  const imported = rebaseProject(data);
-  slides = imported.slides;
-  slideSound = imported.sound ?? null;
-  slideTransitions = Boolean(data.transitions);
-  $('#slide-title').value = data.title || 'My Slide Show';
-  selectedSlide = 0;
-  slidePage = 0;
-}
-
 function project({ raw = false } = {}) {
   return { version: 1, format: 'kidpix-web', title: title.value, paint: paint.save({ raw }), objects: scene.snapshot(), sound: state.sound, narration: state.narration, backdrop: state.backdrop };
 }
@@ -1479,6 +1592,9 @@ async function restoreProject(data) {
     state.narration = data.narration ?? null;
     state.backdrop = data.backdrop ?? null;
     title.value = data.title || 'KidPix1';
+    pictureId = null;
+    unsaved = false;
+    slideRoom.forget();
     autosave.touch('picture');
     undoStack.length = 0;
     redoStack.length = 0;
@@ -1524,99 +1640,113 @@ async function exportStereo() {
   } catch { showStatus('Could not export the 3D picture.'); }
 }
 
-let slides = [];
-let selectedSlide = 0;
-let slidePage = 0;
-let slideTimer;
-let slideGeneration = 0;
-let slideTransitions = false;
-
-function showSlides() {
-  $('#slide-sound-title').textContent = slideSound?.name || 'No Sound';
-  $('#slide-deck').innerHTML = `<button type="button" data-action="slide-transition" aria-pressed="${slideTransitions}">Transitions ${slideTransitions ? 'On' : 'Off'}</button>
-    <button type="button" data-action="slide-open" aria-label="Open selected picture">${escape($('#slide-title').value)}</button>`;
-  const grid = $('#slide-grid');
-  grid.innerHTML = Array.from({ length: 12 }, (_, index) => {
-    const number = slidePage * 12 + index;
-    const slide = slides[number];
-    return `<button type="button" class="slide-card" data-action="slide:${number}" aria-pressed="${selectedSlide === number}">
-      <b>${String(number + 1).padStart(2, '0')}</b>
-      ${slide ? `<img src="${slide.preview}" alt="">` : '<span class="slide-placeholder"></span>'}
-      <small>${escape(slide?.picture.title || 'Empty Slide')}</small>
-    </button>`;
-  }).join('');
-  const maxPage = Math.max(0, Math.floor((slides.length - 1) / 12));
-  $('[data-action="slide-up"]').disabled = slidePage === 0;
-  $('[data-action="slide-down"]').disabled = slidePage === maxPage;
+function toStudio(event) {
+  const bounds = studio.getBoundingClientRect(), scale = bounds.width / 1024;
+  return { x: (event.clientX - bounds.left) / scale, y: (event.clientY - bounds.top) / scale };
 }
+
+// One hidden input serves every "From a File" button in the Slide Show.
+function pickFile(use, accept = '.kidpix-web,.json,application/json') {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = accept;
+  input.hidden = true;
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    input.remove();
+    if (!file) return;
+    try {
+      await use(accept === 'audio/*' ? { name: file.name.replace(/\.[^.]+$/, ''), src: await readData(file) } : JSON.parse(await file.text()));
+    } catch (error) { showStatus(error?.message || 'Could not open that file.'); }
+  });
+  input.addEventListener('cancel', () => input.remove());
+  document.body.append(input);
+  input.click();
+}
+
+const slideRoom = createSlideRoom({
+  root: $('#slides'), playback: $('#playback'), library: savedWork, toStudio, pickFile, download, showStatus,
+  activate: action => activate(action),
+  touch: () => autosave.touch('slides'),
+  enter: open => openSlides(open),
+  editPicture: picture => restoreProject(picture),
+  sounds: () => (groups.sounds ?? []).flatMap(group => group.items),
+  createScene, prepare: picture => ensureTextFonts(picture.objects ?? []), speech, playTracks, stopTracks,
+  onChange: () => { syncSlideMenu(); syncSlideCount(); }, preferences: () => preferences.values,
+});
+
+// The Flipbook button's base: the slide being edited, of all in the show.
+function syncSlideCount() {
+  const { count } = slideRoom.model;
+  $('#slide-count').textContent = count ? `${slideRoom.position} of ${count}` : '';
+}
+
+function syncSlideMenu() {
+  const { model } = slideRoom;
+  const loop = $('#menu-items [data-action="slide-loop"]');
+  loop.textContent = `${model.show.loop ? '✓ ' : ''}Loop (Play Continuously)`;
+  $('#menu-items [data-action="slide-manual"]').textContent = `Turn Manual Advance ${model.show.manual ? 'Off' : 'On'}`;
+}
+
+// Extended Help and help tags name every control by its command.
+function helpTopicOf(element) {
+  const { action, help: named } = element.dataset;
+  const view = { tray: state.tray, tool: state.tools[state.tray], tab: state.libraryTab,
+    selection: state.tray === 'grab', editing: slideRoom.zone.editing };
+  if (named) return helpTopic(named, view);
+  if (element.classList.contains('asset-tile')) return helpTopic('tile', view);
+  const fields = { font: 'font-step', 'font-size': 'font-size-step', 'text-voice': 'voice-step', category: 'category' };
+  if (fields[element.id]) return helpTopic(fields[element.id], view);
+  const titles = { 'picture-title': 232, 'slide-title': 149, 'slide-sound-title': 195 };
+  if (titles[element.id]) return { message: titles[element.id], tag: titles[element.id] };
+  if (action === 'play' && state.playing) return { message: 206, tag: 203 };
+  return helpTopic(action, view);
+}
+const dialogOpen = () => Boolean(document.querySelector('dialog[open]'));
+const coachingTrays = { draw: 'Draw', paint: 'Paint', bucket: 'Fill', mixer: 'Mix', stamp: 'Stamp', text: 'Text', grab: 'Grab', eraser: 'Eraser',
+  backgrounds: 'Backgrounds', stickers: 'Stickers', toons: 'Animations', media: 'Sounds' };
+const help = createNativeHelp({
+  studio, topicOf: helpTopicOf, tagsOn: () => preferences.values.helpTags,
+  speakTagsAfter: () => preferences.values.speakTags ? preferences.values.speakTagsAfter : 0,
+  coachAfter: () => preferences.values.coaching ? preferences.values.coachingAfter : 0,
+  coachTray: () => slideRoom.open || state.playing || dialogOpen() ? null : coachingTrays[state.tray],
+  loadFont: () => ensureFace(resolveBundledFace('KPX Native Jester')),
+  onMode: active => { nativeCommandMotion?.updateSelection(active); slideRoom.zone.helping = active; },
+});
+
+function syncPreferences() {
+  setToolSounds(preferences.values.toolSounds);
+  soundEngine().muted = !preferences.values.toolSounds;
+  help.wait();
+  $('#menu-items [data-action="help-tags"]').textContent = `Turn Help Tags ${preferences.values.helpTags ? 'Off' : 'On'}`;
+}
+syncPreferences();
 
 function openSlides(open) {
   if (open) speech.retire('TextRead');
   if (open) nativeRollovers?.cancel();
   if (state.playing) playPicture(false);
-  stopSlides();
+  help.active = false;
+  studio.classList.toggle('in-slides', open);
   $('#slides').hidden = !open;
   $('#paint-zone').hidden = open;
-  if (open) { showStatus(''); showSlides(); }
+  slideRoom.open = open;
+  if (open) showStatus('');
 }
 
-const slideScene = createScene($('#slide-objects'), $('#playback-picture'), () => {});
-
-function stopSlides() {
-  slideGeneration++;
-  clearTimeout(slideTimer);
-  if ($('#playback').hidden) return;
-  slideTrack?.pause();
-  stopTracks(slidePicturePlayers);
-  speech.retire('SlideSpeech');
-  slideScene.setPlaying(false);
-  slideScene.restore([]);
-  $('#playback').hidden = true;
-}
-
-function setSlideImage(id, source) {
-  const image = $(id);
-  image.hidden = !source;
-  if (source) image.src = source;
-  else image.removeAttribute('src');
-}
-
-function playSlides() {
-  if (!slides.length) { showStatus('Add a picture with the Flipbook button first.'); return; }
-  stopSlides();
-  const generation = slideGeneration;
-  const deck = structuredClone(slides);
-  const player = $('#playback');
-  const pictureView = $('#playback-picture');
-  let index = 0;
-  player.hidden = false;
-  if (slideSound) {
-    slideTrack = new Audio(slideSound.src);
-    slideTrack.loop = true;
-    slideTrack.play().catch(() => {});
-  }
-  async function advance() {
-    if (generation !== slideGeneration) return;
-    if (index >= deck.length) { stopSlides(); return; }
-    const slide = deck[index++];
-    const picture = slide.picture;
-    try { await ensureTextFonts(picture.objects || []); }
-    catch (error) { if (generation === slideGeneration) { stopSlides(); showStatus(`Slide font unavailable: ${error.message}. Retry playback.`); } return; }
-    if (generation !== slideGeneration) return;
-    const ink = picture.paint;
-    setSlideImage('#slide-base', ink?.background || (!ink ? slide.preview : null));
-    setSlideImage('#slide-ink', ink?.art);
-    setSlideImage('#slide-front', ink?.foreground);
-    slideScene.restore(picture.objects || []);
-    slideScene.setPlaying(true);
-    stopTracks(slidePicturePlayers);
-    slidePicturePlayers = playTracks(picture.sound, picture.narration);
-    speech.retire('SlideSpeech');
-    speech.submit('SlideSpeech', slideScene.speechPayloads());
-    if (slideTransitions) pictureView.animate([{ opacity: .1 }, { opacity: 1 }], { duration: 380 });
-    slideTimer = setTimeout(advance, 3000);
-  }
-  advance();
+async function savePicture({ as = false } = {}) {
+  await prepareRaster();
+  const picture = project(), preview = createComposite().toDataURL();
+  const taken = new Set((await savedWork.list('picture')).filter(entry => as || entry.id !== pictureId).map(entry => entry.title));
+  // Pictures nobody named count up, as the original's do.
+  let name = picture.title || 'KidPix1';
+  if (/^KidPix\d+$/.test(name)) for (let number = 1; taken.has(name); number++) name = `KidPix${number}`;
+  picture.title = title.value = name;
+  pictureId = await savedWork.save({ id: as ? null : pictureId, kind: 'picture', title: name, preview: await thumbnailOf(preview), data: { preview, picture } });
+  keepStorage();
+  unsaved = false;
+  autosave.touch('picture');
+  showStatus(`${name} is saved in My Pictures.`);
 }
 
 function doEdit(command) {
@@ -1626,19 +1756,68 @@ function doEdit(command) {
   } else scene.edit(command);
 }
 
+const saveFailed = error => showStatus(`Could not save the picture: ${error?.message || 'there is no space left'}.`, 5000);
+// Menus and shortcuts mean the zone on screen.
+const slideActions = { undo: 'slide-undo', redo: 'slide-redo', new: 'slide-new', open: 'slide-find', save: 'slide-save', print: 'slide-print',
+  'edit:cut': 'slide-cut', 'edit:copy': 'slide-copy', 'edit:paste': 'slide-paste' };
+// Asks what the original asks before a picture is replaced.
+function saveFirst(before, next) {
+  if (!unsaved) { next(); return; }
+  showDialog('Save Picture', `Do you want to save your picture before ${before}?`, [
+    ['Cancel'],
+    ["Don't Save", next],
+    ['Save', () => (slideRoom.editing ? saveSlide() : savePicture()).then(next, saveFailed)],
+  ]);
+}
+
+function saveSlide() {
+  return new Promise(resolve => rasterCommand(() => {
+    slideRoom.update({ preview: createComposite().toDataURL(), picture: project() });
+    unsaved = false;
+    autosave.touch('picture');
+    showStatus('The slide is saved in your Slide Show.');
+    resolve();
+  }));
+}
+
 const commands = {
   undo: () => { animateUndoGuy(); history('undo'); },
   'undo-face': () => { animateUndoGuy(); history(undoFaceRedo ? 'redo' : 'undo', true); },
   redo: () => { animateUndoGuy(); history('redo'); },
-  new: () => showDialog('Create a new picture?', 'Save your picture first if you want to keep it.', [['Cancel'], ['New Picture', freshPicture]]),
-  quit: () => showDialog('Close this picture?', 'Save your picture first if you want to keep it.', [['Cancel'], ['Close Picture', freshPicture]]),
-  save: () => showDialog('Save Picture', 'Save an editable web picture or export an image.', [
+  new: () => saveFirst('creating a new one', freshPicture),
+  quit: () => saveFirst('quitting Kid Pix', () => { freshPicture(); window.close(); }),
+  save: () => {
+    if (slideRoom.editing) saveSlide().catch(saveFailed);
+    else if (pictureId) savePicture().catch(saveFailed);
+    else commands['save-as']();
+  },
+  'save-as': () => showDialog('Save Picture', 'Keep the picture on this device, save a file you can move, or export an image.', [
     ['Cancel'],
     ['Export PNG', () => commands.export()],
-    ['Save Picture', () => download(`${title.value || 'Kid Pix'}.kidpix-web`, new Blob([JSON.stringify(project())], { type: 'application/json' }))],
+    ['Save Picture', () => savePicture({ as: true }).catch(saveFailed)],
+    ['Save to a File', () => {
+      download(`${title.value || 'Kid Pix'}.kidpix-web`, new Blob([JSON.stringify(project())], { type: 'application/json' }));
+      unsaved = false;
+    }],
   ]),
-  open: () => $('#picture-file').click(),
-  ideas: async () => {
+  open: () => saveFirst('opening another one', async () => {
+    const generation = pictureGeneration;
+    const answer = await askDocument({ heading: 'Open Picture', entries: await savedWork.list('picture').catch(() => []), empty: 'Pictures you save appear here.', action: 'Open', other: 'From a File', remove: true });
+    if (answer?.other) { $('#picture-file').click(); return; }
+    if (!answer || generation !== pictureGeneration || firehose.busy) return;
+    if (answer.remove) {
+      showDialog('Delete Picture', `Are you sure you want to delete "${answer.entry.title}"? This cannot be undone.`, [['Cancel'], ['Delete', async () => {
+        await savedWork.remove(answer.entry.id);
+        if (pictureId === answer.entry.id) pictureId = null;
+      }]]);
+      return;
+    }
+    const saved = await savedWork.read(answer.entry.id);
+    if (!saved) { showStatus('Could not open that picture.'); return; }
+    await restoreProject(saved.picture);
+    pictureId = answer.entry.id;
+  }),
+  ideas: () => saveFirst('opening an Idea Machine picture', async () => {
     const generation = pictureGeneration;
     try {
       const response = await fetch(original('ideas/index.json'));
@@ -1654,7 +1833,7 @@ const commands = {
         if (idea.sound) new Audio(original(`ideas/${idea.sound}`)).play().catch(() => {});
       });
     } catch { showStatus('The Idea Machine library is unavailable.'); }
-  },
+  }),
   'record-video': () => recordMedia('video', applyAsset),
   'record-sound': () => recordMedia('audio', media => {
     const item = { ...media, id: makeId(), personal: true };
@@ -1698,11 +1877,9 @@ const commands = {
   clear: clearPicture,
   play: () => { if (!state.playing) playUiSound(1003); playPicture(); },
   speak: readText,
-  help: () => {
-    state.extendedHelp = !state.extendedHelp;
-    nativeCommandMotion?.updateSelection(state.extendedHelp);
-    showStatus(state.extendedHelp ? 'Move over a tool to see its name. Press Esc to close help.' : '', 0);
-  },
+  help: () => { help.active = !help.active; },
+  preferences: async () => { const answer = await askPreferences(preferences.values); if (answer) preferences.set(answer); },
+  'help-tags': () => preferences.set({ helpTags: !preferences.values.helpTags }),
   about: () => showDialog('KID PIX 3D', `Version ${__APP_VERSION__}. Paint Zone and Slide Show with artwork and libraries from the Mac trial.`, [['OK']]),
   palette: () => openPalette(true),
   eyedropper: () => { state.pickColor = true; openPalette(false); syncTool(); },
@@ -1749,47 +1926,17 @@ const commands = {
   'menu-close': () => setMenuOpen(false),
   flipbook: () => rasterCommand(() => {
     playUiSound(1032);
-    slides.push({ preview: createComposite().toDataURL(), picture: project() });
-    selectedSlide = slides.length - 1;
-    slidePage = Math.floor(selectedSlide / 12);
-    autosave.touch('slides');
-    showStatus(`Picture added as slide ${slides.length}.`);
+    slideRoom.append({ preview: createComposite().toDataURL(), picture: project() });
+    showStatus(`Picture added as slide ${slideRoom.model.selected + 1}.`);
   }),
   slideshow: () => { playUiSound(1031); openSlides(true); },
   'paint-zone': () => openSlides(false),
-  'slide-play': playSlides,
-  'slide-up': () => { slidePage = Math.max(0, slidePage - 1); showSlides(); },
-  'slide-down': () => { slidePage = Math.min(Math.max(0, Math.floor((slides.length - 1) / 12)), slidePage + 1); showSlides(); },
-  'slide-transition': () => { slideTransitions = !slideTransitions; autosave.touch('slides'); showSlides(); },
-  'slide-sound': () => showPicker('Slide Show Sound', (groups.sounds ?? []).flatMap(group => group.items), sound => {
-    slideSound = sound;
-    autosave.touch('slides');
-    showSlides();
-  }),
-  'slide-sound-off': () => { slideSound = null; autosave.touch('slides'); showSlides(); },
   'slide-export': () => {
-    const slide = slides[selectedSlide];
-    if (slide) download(`${slide.picture.title || 'Slide'}.png`, slide.preview);
+    const slide = slideRoom.model.slot();
+    if (slide?.picture) download(`${slide.picture.title || 'Slide'}.png`, slide.preview);
   },
-  'slide-print': () => {
-    const slide = slides[selectedSlide];
-    if (!slide) return;
-    const image = document.createElement('img');
-    image.id = 'print-slide';
-    image.src = slide.preview;
-    document.body.append(image);
-    window.print();
-    image.remove();
-  },
-  'stop-slides': stopSlides,
-  'slide-new': () => showDialog('Create a new Slide Show?', 'This clears the current set of slides.', [['Cancel'], ['New Slide Show', () => { slides = []; selectedSlide = 0; slidePage = 0; autosave.touch('slides'); showSlides(); }]]),
-  'slide-delete': () => { if (slides[selectedSlide]) { slides.splice(selectedSlide, 1); selectedSlide = Math.max(0, selectedSlide - 1); slidePage = Math.floor(selectedSlide / 12); autosave.touch('slides'); showSlides(); } },
-  'slide-open': () => {
-    const picture = slides[selectedSlide]?.picture;
-    if (picture) restoreProject(picture).then(() => openSlides(false)).catch(error => showStatus(error.message));
-  },
-  'slide-help': () => showStatus('Use Flipbook in the Paint Zone to add slides.'),
-  'slide-save': () => download(`${$('#slide-title').value || 'Slide Show'}.kidpix-web`, new Blob([JSON.stringify(slideShow())], { type: 'application/json' })),
+  'slide-help': () => commands.help(),
+  ...slideRoom.commands,
 };
 
 let nativeLibraryMotion;
@@ -1844,6 +1991,7 @@ async function makeSticker() {
 }
 
 async function activate(action) {
+  if (slideRoom.open) action = slideActions[action] ?? action;
   if (action.startsWith('navigate:')) {
     const navigation = navigationState();
     if (navigation.navigationAvailable) scene.stepSelection(Number(action.split(':')[1]), navigation.navigationIdentity);
@@ -1877,10 +2025,9 @@ async function activate(action) {
     if (state.tray === 'paint' && state.tools.paint === 'spray' && !state.alt) paint.resetNativeSpray();
     state.effect = Number(value); showTray();
   }
-  else if (id === 'page') { state.page = Math.max(0, state.page + Number(value)); state.effect = 0; showTray(); }
+  else if (id === 'page') { state.page = wrapRow(state.page, Number(value), nativeTrays[trayState(state).art]?.pages.length ?? 1); state.effect = 0; showTray(); }
   else if (id === 'lib-page') {
-    state.libraryPage = Math.max(0, state.libraryPage + Number(value));
-    state.selectedAsset = null;
+    state.libraryPage = wrapRow(state.libraryPage, Number(value), library.pages ?? 1);
     showLibrary();
   } else if (id === 'category-step') {
     state.category = Math.max(0, Math.min(library.categories.length - 1, state.category + Number(value)));
@@ -1906,9 +2053,6 @@ async function activate(action) {
       const applied = await paint.setPaper(texture === 12300 ? null : original(`tools/paper/${texture}.png`));
       if (applied) openPaper(false);
     } catch { showStatus('Could not load the paper texture.'); }
-  } else if (id === 'slide') {
-    selectedSlide = Number(value);
-    showSlides();
   } else if (id === 'voice-step') {
     actionMotionState();
     const uri = voiceStep(state.voice, Number(value), voiceCatalog.voices);
@@ -1919,7 +2063,7 @@ async function activate(action) {
   } else if (id === 'align') { state.align = value; applyTextStyle(); showTray(); }
   else if (id === 'edit') doEdit(value);
   else {
-    try { nativeCommandMotion?.beforeActivation(id); commands[id]?.(); }
+    try { nativeCommandMotion?.beforeActivation(id); commands[id]?.(value); }
     finally { nativeCommandMotion?.completeActivation(); }
   }
 }
@@ -1931,6 +2075,7 @@ app.addEventListener('click', event => {
     const item = library.visibleItems?.[Number(assetButton.dataset.asset)];
     if (item) {
       state.selectedAsset = item;
+      state.assetPicked = true;
       highlightLibraryItem(library, item);
       if (state.tray === 'stamp' || event.detail === 0) applyAsset(item);
       else if (!placementHinted && pressType !== 'mouse' && ['stickers', 'toons', 'movies'].includes(item.group)) {
@@ -1944,7 +2089,6 @@ app.addEventListener('click', event => {
   if (control) {
     if (control.closest('#menu-items')) {
       setMenuOpen(false);
-      for (const item of app.querySelectorAll('#menu details')) item.open = false;
     }
     if (control.dataset.action === 'clear' && control.closest('#hit-layer')) firehose.play();
     else activate(control.dataset.action);
@@ -1958,12 +2102,6 @@ library.addEventListener('dblclick', event => {
   if (state.tray === 'stamp') commands['stamp-edit']();
   else applyAsset(item);
 });
-$('#slide-grid').addEventListener('dblclick', event => {
-  const card = event.target.closest('.slide-card');
-  if (card && slides[selectedSlide]) commands['slide-open']();
-});
-$('#slide-title').addEventListener('change', () => { autosave.touch('slides'); showSlides(); });
-
 app.addEventListener('change', async event => {
   const generation = pictureGeneration;
   const target = event.target;
@@ -2004,8 +2142,7 @@ app.addEventListener('change', async event => {
       const data = JSON.parse(await file.text());
       if (generation !== pictureGeneration || firehose.busy) return;
       if (data.format === 'kidpix-web-slides' && data.version === 1 && Array.isArray(data.slides)) {
-        openSlideShow(data);
-        autosave.touch('slides');
+        slideRoom.load(data, null);
         openSlides(true);
       } else {
         await restoreProject(data);
@@ -2044,14 +2181,11 @@ app.addEventListener('change', async event => {
   }
 });
 
-$('#color-button').addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') openPalette(true); });
+$('#color-button').addEventListener('pointerenter', event => { if (event.pointerType === 'mouse' && !help.active) openPalette(true); });
 app.addEventListener('pointerdown', event => {
   if (paperOpen && !event.target.closest('#paper-picker, [data-action="paper"]')) openPaper(false);
 }, { capture: true });
 canvas.addEventListener('pointerleave', () => { if (state.pickColor) drawSwatch(state.color); });
-app.addEventListener('pointerover', event => {
-  if (state.extendedHelp && event.target.closest('button[title]')) showStatus(event.target.closest('button').title, 0);
-});
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     if (state.pickColor) {
@@ -2062,19 +2196,24 @@ document.addEventListener('keydown', event => {
     openPalette(false);
     openPaper(false);
     setMenuOpen(false);
-    state.extendedHelp = false;
-    nativeCommandMotion?.updateSelection(state.extendedHelp);
+    help.active = false;
     cancelRecordedPathInput();
-    stopSlides();
+    slideRoom.player.stop();
     if (state.playing) playPicture(false);
     else paint.cancel();
     showStatus('');
     return;
   }
-  if (event.target.matches('input,textarea,select') || event.target.isContentEditable || dialog.open) return;
+  if (event.target.matches('input,textarea,select') || event.target.isContentEditable || document.querySelector('dialog[open]')) return;
+  if (slideRoom.keydown(event)) return;
+  if (['Enter', 'Return'].includes(event.key) && libKeys.has(state.tray) && state.tray !== 'stamp' && !event.target.closest('button') && state.selectedAsset) {
+    event.preventDefault();
+    applyAsset(state.selectedAsset);
+    return;
+  }
   if (event.metaKey || event.ctrlKey) {
     const key = event.key.toLowerCase();
-    const shortcuts = { z: event.shiftKey ? 'redo' : 'undo', y: 'redo', s: 'save', o: 'open', n: 'new', p: 'print', l: 'enlarge', c: 'edit:copy', x: 'edit:cut', v: 'edit:paste' };
+    const shortcuts = { z: event.shiftKey ? 'redo' : 'undo', y: 'redo', s: 'save', o: 'open', n: 'new', p: 'print', l: 'enlarge', ',': 'preferences', c: 'edit:copy', x: 'edit:cut', v: 'edit:paste' };
     if (shortcuts[key]) {
       event.preventDefault();
       activate(shortcuts[key]);
@@ -2092,7 +2231,6 @@ document.addEventListener('keydown', event => {
 });
 
 $('#paint-chrome').style.backgroundImage = `url("${original('guide/paint-zone.png')}")`;
-$('#slide-chrome').style.backgroundImage = `url("${original('guide/slides.png')}")`;
 loadNativeUi().then(manifest => {
   if (!manifest) return;
   nativeUi = manifest;
@@ -2111,7 +2249,7 @@ loadNativeUi().then(manifest => {
   nativeCommandMotion?.dispose();
   nativeLibraryMotion = attachLibraryMotion(manifest, $('#hit-layer'), nativeSprites, $('#native-buttons'), { onGroup: (group, name) => nativeRollovers?.cancelGroup(group, name), onReady: name => nativeRollovers?.cancel(name) });
   nativeToolTabMotion = attachToolTabMotion(manifest, $('#hit-layer'), nativeSprites, $('#native-buttons'), { readSelection: () => state.tray, onGroup: (group, name) => nativeRollovers?.cancelGroup(group, name), onReady: name => nativeRollovers?.cancel(name) });
-  nativeCommandMotion = attachCommandMotion(manifest, $('#hit-layer'), nativeSprites, $('#native-buttons'), { readSelection: () => state.extendedHelp, onGroup: (group, name) => nativeRollovers?.cancelGroup(group, name), onReady: name => nativeRollovers?.cancel(name) });
+  nativeCommandMotion = attachCommandMotion(manifest, $('#hit-layer'), nativeSprites, $('#native-buttons'), { readSelection: () => help.active, onGroup: (group, name) => nativeRollovers?.cancelGroup(group, name), onReady: name => nativeRollovers?.cancel(name) });
   // Ready before the first press, once the visible controls have loaded.
   setTimeout(() => firehose.prepare(), 1500);
   nativeRollovers = attachNativeRollovers(manifest, $('#hit-layer'), nativeSprites, $('#native-buttons'), { ...paperOptions, fallbackNames: [...nativeLibraryMotion.names, ...nativeToolTabMotion.names, ...nativeCommandMotion.names], enabled: name => !nativeLibraryMotion.ready(name) && !nativeToolTabMotion.ready(name) && !nativeCommandMotion.ready(name) });
@@ -2131,12 +2269,6 @@ loadNativeUi().then(manifest => {
       },
     });
     nativePaperPicker.setSelected(selectedPaper);
-  }
-  if (manifest.slideShow) {
-    $('#slides').classList.add('native-slides');
-    $('#slides').style.setProperty('--slide-slot', originalCssUrl('ui/slide-slot.png'));
-    $('#slides').style.setProperty('--slide-slot-selected', originalCssUrl('ui/slide-slot-selected.png'));
-    $('#slide-chrome').style.backgroundImage = `url("${original('ui/slideshow.png')}")`;
   }
   showTray();
 }).catch(() => {});
@@ -2173,9 +2305,12 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
 window.addEventListener('pagehide', saveNow);
 async function restoreSession() {
   const [picture, slideshow] = await Promise.all([autosave.read('picture'), autosave.read('slides')]);
-  if (Array.isArray(slideshow?.slides) && !slides.length) openSlideShow(slideshow);
+  if (Array.isArray(slideshow?.slides) && !slideRoom.model.slides.length) slideRoom.load(slideshow);
   // Anything already drawn this visit wins over the saved picture.
   if (!picture || undoStack.length || redoStack.length) return;
   await restoreProject(picture);
+  pictureId = picture.documentId ?? null;
+  unsaved = picture.unsaved ?? (undoStack.length > 0 || Boolean(picture.objects?.length));
+  slideRoom.resume(picture.slideId);
 }
 restoreSession().catch(() => showStatus('Could not reopen your last picture.'));

@@ -430,7 +430,8 @@ for (const tray of Object.keys(trays)) {
       await expectPixels(page, tray, { color, composite: true });
     }
     for (const value of ['size:4', 'effect:1', 'page:1', 'page:-1']) {
-      if (await action(page, value).count()) {
+      // The row arrows go dark on a tray with one row.
+      if (await action(page, value).count() && await action(page, value).isEnabled()) {
         await action(page, value).click();
         await expect(actor(page, tray)).toBeVisible();
         expect(await actor(page, tray).evaluate(node => node === window.savedMotionActor)).toBe(true);

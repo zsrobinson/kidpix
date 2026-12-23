@@ -1,4 +1,5 @@
 import { original } from './library.js';
+import { toolSoundsOff } from './ui-audio.js';
 import { drawNativeSprayFrame, nativeSprayFrameAt, selectNativeSprayClip } from './native-spray-runtime.js';
 
 function integerPoint(point) {
@@ -11,6 +12,7 @@ function integerPoint(point) {
 function playSourceSound(cue) {
   if (typeof Audio === 'undefined' || !cue.src) return null;
   const audio = new Audio(original(cue.src));
+  audio.muted = toolSoundsOff();
   let finish;
   const finished = new Promise(resolve => { finish = resolve; });
   let settled = false;

@@ -178,7 +178,7 @@ test('draw, undo, redo, save, reopen and PNG export', async ({ page }, testInfo)
   await page.getByRole('textbox', { name: 'Picture title', exact: true }).fill('Parity roundtrip');
   await page.getByRole('button', { name: 'Save Picture', exact: true }).click();
   const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('dialog').getByRole('button', { name: 'Save Picture', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save to a File', exact: true }).click();
   const download = await downloadPromise;
   const projectPath = testInfo.outputPath(download.suggestedFilename());
   await download.saveAs(projectPath);
@@ -187,7 +187,6 @@ test('draw, undo, redo, save, reopen and PNG export', async ({ page }, testInfo)
   expect(saved.objects).toHaveLength(1);
   const objectBefore = await placedObject(page);
   await page.getByRole('button', { name: 'Create New Picture', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'New Picture', exact: true }).click();
   await expect.poll(() => canvasData(page)).toBe(blank);
   await expect(page.locator('#objects .scene-object')).toHaveCount(0);
   await page.locator('#picture-file').setInputFiles(projectPath);

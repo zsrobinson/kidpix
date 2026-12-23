@@ -1,6 +1,7 @@
 import { bundledFaces } from './bundled-fonts.js';
 // Portable browser catalog, in the existing order; not native host enumeration.
 export const TEXT_FONTS = Object.freeze([
+  { value: 'Arial, Helvetica, sans-serif', label: 'Arial' },
   { value: 'Chalkboard, sans-serif', label: 'Chalkboard' },
   { value: 'serif', label: 'Serif' },
   { value: 'sans-serif', label: 'Sans Serif' },

@@ -13,7 +13,7 @@ async function drag(page, points) {
 async function save(page) {
   const download = page.waitForEvent('download');
   await command(page, 'save');
-  await page.locator('#dialog-actions').getByRole('button', { name: 'Save Picture', exact: true }).click();
+  await page.locator('#dialog-actions').getByRole('button', { name: 'Save to a File', exact: true }).click();
   return JSON.parse(await readFile(await (await download).path(), 'utf8'));
 }
 

@@ -34,6 +34,14 @@ function pathPosition(object, elapsed) {
   return { x: left.x + (right.x - left.x) * ratio, y: left.y + (right.y - left.y) * ratio };
 }
 
+// The size a library item takes when it lands on the page.
+export function placedSize(asset) {
+  if (asset.group === 'frames' || asset.group === 'backgrounds') return { width: sceneWidth, height: sceneHeight };
+  const aspect = (asset.width || 120) / (asset.height || 120);
+  const width = clamp(asset.width || 144, 54, 290);
+  return { width, height: clamp(width / aspect, 35, 310) };
+}
+
 export function createScene(root, surface, onChange) {
   const inputOwner = interactionOwner(root.ownerDocument);
   const listeners = new AbortController();
@@ -317,7 +325,13 @@ export function createScene(root, surface, onChange) {
       drag.object.x = clamp(drag.x + dx, -drag.object.width + 10, sceneWidth - 10);
       drag.object.y = clamp(drag.y + dy, -drag.object.height + 10, sceneHeight - 10);
     }
-    render();
+    // Rebuilding every object per move reloads its artwork and flickers on iPad.
+    const { object } = drag;
+    const node = [...root.children].find(item => item.dataset.object === object.id);
+    if (!node || drag.resize && object.frame) { render(); return; }
+    Object.assign(node.style, { left: `${object.x}px`, top: `${object.y}px`, width: `${object.width}px`, height: `${object.height}px` });
+    textRevision++;
+    notify();
   }, inputOptions);
 
   function finishDrag(event) {
@@ -431,10 +445,8 @@ export function createScene(root, surface, onChange) {
       render();
     },
     addAsset(asset, point = { x: 360, y: 271 }) {
-      const aspect = (asset.width || 120) / (asset.height || 120);
       const full = asset.group === 'frames';
-      const width = full ? sceneWidth : clamp(asset.width || 144, 54, 290);
-      const height = full ? sceneHeight : clamp(width / aspect, 35, 310);
+      const { width, height } = placedSize(asset);
       const prior = add({
         kind: asset.mediaType === 'video' || /\.(mp4|webm|mov)$/i.test(asset.src) ? 'video' : 'image',
         src: asset.src, thumbnail: asset.thumbnail, animation: asset.animation, rightSrc: asset.rightSrc, name: asset.name,

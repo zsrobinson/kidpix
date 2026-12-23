@@ -11,7 +11,9 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; overflow: hidden; -webkit-user-select: none; user-select: none; }
+/* A double tap on a button is two presses, not a zoom. Pinching still works. */
+html { touch-action: manipulation; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+body { margin: 0; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 input, textarea, [contenteditable]:not([contenteditable="false"]),
 [contenteditable]:not([contenteditable="false"]) * { -webkit-user-select: text; user-select: text; }
 img { -webkit-user-drag: none; }
@@ -392,3 +394,16 @@ input.text-value { padding: 0 4px; color-scheme: light; }
   z-index: 5;
 }
 .firehose-wipe { z-index: 6; }
+/* Studio coordinates: the hose crosses from its tank onto the page. */
+.firehose-hose { position: absolute; left: 554px; top: 67px; z-index: 6; pointer-events: none; }
+
+#library-tray [data-asset] { touch-action: none; }
+.library-ghost {
+  position: fixed; left: 0; top: 0; z-index: 20; pointer-events: none; object-fit: contain;
+  display: grid; place-items: center; font-size: 40px; color: #6fd0ff;
+  opacity: .92; filter: drop-shadow(0 6px 8px #0007); transition: width .12s ease-out, height .12s ease-out;
+}
+.library-ghost.is-over-page { filter: none; }
+@media (prefers-reduced-motion: reduce) { .library-ghost { transition: none; } }
+/* Fingers need more than the 13px handle; its artwork stays the same size. */
+@media (any-pointer: coarse) { .scene-object .resize-object::after { content: ""; position: absolute; inset: -13px; } }

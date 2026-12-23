@@ -67,6 +67,9 @@ test.beforeEach(async ({ page }) => {
     }));
   }, page.rolloverClip.frames);
   await page.mouse.move(1023, 767);
+  // The resting control plays its own short opening. A clock paused during it
+  // would leave that unfinished pose beneath the rollover.
+  await expect(underlying(page)).toHaveAttribute('data-frame', '2');
   await page.clock.pauseAt(new Date('2026-01-01T12:01:00Z'));
 });
 

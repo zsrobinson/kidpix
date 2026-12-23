@@ -1,5 +1,7 @@
 # Firehose page wipe integration
 
+> Since 0.31.0 the enlarged actor is enabled. See [the large firehose](firehose-hose.md).
+
 This bounded change integrates the recovered RBubbleCleaner page wipe with the
 browser picture transaction. It does not complete original animation parity.
 Native references remain **0/17**. Physical iPad behavior and native audio latency,

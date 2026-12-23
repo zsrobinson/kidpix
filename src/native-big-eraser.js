@@ -1,5 +1,5 @@
 // Source-backed page effects only. Ordinary Firehose rollover belongs to
-// native-rollovers.js. The unresolved large hose actor is deliberately disabled.
+// native-rollovers.js, and the large hose to firehose-hose.js.
 
 export function nativeBigEraserPanelChoice(manifest, index) {
   if (!Number.isInteger(index)) return null;

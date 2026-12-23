@@ -254,18 +254,16 @@ test('stationary Airbrush paints during held polling, has no release duplicate, 
 
 test('window blur finalizes one held Air Brush stroke, releases capture and stops its polling and audio', async ({ page }) => {
   await page.addInitScript(() => {
-    const RealAudio = window.Audio;
+    // Held brush sounds are looping Web Audio voices; decoding is asynchronous.
     window.heldBrushAudio = [];
-    window.Audio = class extends EventTarget {
-      constructor(src) {
-        super();
-        if (!/\/wacky-sounds\/7279\.mp3(?:\?|$)/.test(String(src))) return new RealAudio(src);
-        this.src = String(src);
-        this.paused = true;
-        window.heldBrushAudio.push(this);
-      }
-      play() { this.paused = false; return Promise.resolve(); }
-      pause() { this.paused = true; }
+    const { start, stop } = AudioBufferSourceNode.prototype;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (this.loop) { this.heldVoice = { stopped: false }; window.heldBrushAudio.push(this.heldVoice); }
+      return start.apply(this, args);
+    };
+    AudioBufferSourceNode.prototype.stop = function (...args) {
+      if (this.heldVoice) this.heldVoice.stopped = true;
+      return stop.apply(this, args);
     };
     window.addEventListener('pointerdown', event => { window.lastBrushPointer = event.pointerId; }, true);
   });
@@ -281,12 +279,12 @@ test('window blur finalizes one held Air Brush stroke, releases capture and stop
   await page.clock.runFor(32);
   const held = await ink(page);
   expect(held).not.toBe(blank);
-  expect(await page.evaluate(() => window.heldBrushAudio.map(audio => audio.paused))).toEqual([false]);
+  await expect.poll(() => page.evaluate(() => window.heldBrushAudio.map(voice => voice.stopped))).toEqual([false]);
   expect(await page.locator('#paper-canvas').evaluate(canvas => canvas.hasPointerCapture(window.lastBrushPointer))).toBe(true);
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   expect(await ink(page), 'Blur commits the current visible frame without a final dab').toBe(held);
   expect(await page.locator('#paper-canvas').evaluate(canvas => canvas.hasPointerCapture(window.lastBrushPointer))).toBe(false);
-  expect(await page.evaluate(() => window.heldBrushAudio.map(audio => audio.paused))).toEqual([true]);
+  expect(await page.evaluate(() => window.heldBrushAudio.map(voice => voice.stopped))).toEqual([true]);
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await page.mouse.up();
   await page.clock.runFor(1000);

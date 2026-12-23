@@ -1,9 +1,10 @@
 import { interactionOwner } from './interaction-owner.js';
 import { createNativeBigEraser } from './native-big-eraser.js';
+import { createFirehoseHose } from './firehose-hose.js';
 
 // Browser page transaction. The source renderer owns only paths/timing/audio;
 // this scope owns mutation exclusion, composite stacking and caller rollback.
-export function createFirehoseOperation({ surface, canvas, original, settle, begin, composite, onError, suspendRollover = () => undefined }) {
+export function createFirehoseOperation({ surface, canvas, original, settle, begin, composite, onError, suspendRollover = () => undefined, hoseLayer, restingTank }) {
   const inputOwner = interactionOwner(surface.ownerDocument);
   let active = null;
   let disposed = false;
@@ -16,11 +17,13 @@ export function createFirehoseOperation({ surface, canvas, original, settle, beg
   });
   // Preload failure is reported on activation, not as an unhandled rejection.
   manifest.catch(() => {});
+  const hose = hoseLayer && createFirehoseHose({ layer: hoseLayer, manifest, original, restingTank });
 
   function finish(run, committed = false) {
     if (active !== run) return;
     active = null;
     generation++;
+    run.stopHose?.();
     try { run.transaction?.release(committed); }
     finally {
       try { run.releaseRollover?.(); }
@@ -49,6 +52,7 @@ export function createFirehoseOperation({ surface, canvas, original, settle, beg
 
   return {
     get busy() { return Boolean(active); },
+    prepare() { hose?.prepare(); },
     async play() {
       if (active || disposed) return false; // Native temporary-tool busy policy.
       const run = { generation: ++generation };
@@ -67,6 +71,7 @@ export function createFirehoseOperation({ surface, canvas, original, settle, beg
         run.overlay.setAttribute('aria-hidden', 'true');
         surface.append(run.frozen, run.overlay);
         surface.setAttribute('aria-busy', 'true');
+        run.stopHose = hose?.start();
         const resources = await manifest;
         if (active !== run || generation !== run.generation) return false;
         run.renderer = createNativeBigEraser({ manifest: resources,

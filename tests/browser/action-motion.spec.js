@@ -364,7 +364,10 @@ for (const extension of ['png','argb']) test(`${extension} first-use failure lea
   const route=`**/secondary-motion/sprites/18000-457.${extension}*`;
   await page.route(route,r=>r.abort()); await click(page,'tray:text');
   await expect(page.locator('[data-motion-error]')).toHaveCount(1);
+  // The click tries again. Let that failure finish, or the next click only joins it.
+  const again=page.waitForEvent('requestfailed',{predicate:r=>r.url().includes(`18000-457.${extension}`)});
   await click(page,'bold'); await expect(control(page,'bold')).toHaveAttribute('aria-pressed','true');
+  await again; await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
   await page.unroute(route); await click(page,'italic'); await expect(actor(page)).toBeVisible();
   expect((await snap(page)).filter(s=>['bold','italic','underline'].includes(s.name)).map(s=>s.state)).toEqual([2,2,0]);
 });

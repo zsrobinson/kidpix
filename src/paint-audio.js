@@ -1,113 +1,180 @@
 import { paintBrushIndex } from './paint-original.js'
 import { soundEngine } from './sound-engine.js'
 
-// Start, movement loop, end, and N/E/S/W cues from KPD3.cfg.
+// The *Snd sections of KPD3.cfg, by tool: the sound of the press, the loop
+// while painting, the sound of the release, one for each thing a brush leaves,
+// and those for turning down, right, up and left. `steady` loops run while the
+// button is held; the rest only while the pointer moves.
+const strokes = ([begin, loop, end = 0], turns, steady = false) => ({ begin, loop, end, turns, steady })
+const each = special => ({ special })
+
 const drawing = {
-  pencil: [7286, 7287, 0, [7283, 7285, 7284, 0]],
-  chalk: [7259, 7263, 0, [7257, 0, 7258, 7258]],
-  crayon: [7269, 7271, 0, [7267, 7267, 7268, 0]],
-  marker: [7273, 7274, 0, [7275, 7277, 7276, 7278]],
+  pencil: strokes([7286, 7287], [7283, 7285, 7284, 0]),
+  chalk: strokes([7259, 7263], [7257, 0, 7258, 7258]),
+  crayon: strokes([7269, 7271], [7267, 7267, 7268, 0]),
+  marker: strokes([7273, 7274], [7275, 7277, 7276, 7278]),
+}
+const shaping = {
+  line: strokes([0, 7314, 7315], null, true),
+  curve: strokes([0, 7316, 7317], null, true),
+  rectangle: strokes([0, 7314], null, true),
+  'filled-rectangle': strokes([0, 7316, 7317], null, true),
+  ellipse: strokes([0, 7314], null, true),
+  'filled-ellipse': strokes([0, 7316, 7317], null, true),
+  polygon: strokes([0, 7314, 7315], null, true),
+  'filled-polygon': strokes([0, 7316, 7317], null, true),
+}
+const cutting = {
+  freehand: strokes([0, 7313]),
+  rectangle: strokes([0, 7314], null, true),
+  ellipse: strokes([0, 7314], null, true),
+  polygon: strokes([0, 7314, 7315], null, true),
 }
 const realistic = [
-  [7289, 0, 0, [7295, 7292, 7296, 7293]],
-  [0, 7279, 7325],
-  [7302, 7305, 0, [7299, 7299, 7300, 7300]],
-  [7288, 7343, 7359],
-  [0, 7326, 7327], [0, 7349, 7348], [0, 7349, 7350], [0, 7281, 7329],
-  [0, 7338, 7339], [0, 7332, 0], [0, 7334, 7335], [0, 7336, 7337],
-  [0, 7338, 7339], [0, 7340, 0], [0, 7345, 7346], [0, 7341, 7342],
-  [0, 7321, 7323], [0, 7328, 7329], [0, 7324, 7325], [0, 7332, 0],
+  strokes([7289, 0], [7295, 7292, 7296, 7293]),
+  strokes([0, 7279, 7325], [0, 0, 7322, 7322], true),
+  strokes([7302, 7305], [7299, 7299, 7300, 7300]),
+  strokes([7288, 7343, 7359]),
+  strokes([0, 7326, 7327], [7322, 0, 0, 7322]),
+  strokes([0, 7349, 7348]),
+  strokes([0, 7349, 7350]),
+  strokes([0, 7281, 7329], [7322, 7322, 0, 0]),
+  strokes([0, 7338, 7339]),
+  strokes([0, 7332]),
+  strokes([0, 7334, 7335], [7322, 0, 7322, 0]),
+  strokes([0, 7336, 7337], [7322, 7322, 0, 0]),
+  strokes([0, 7338, 7339], [7322, 7322, 0, 0]),
+  strokes([0, 7340], [0, 0, 7322, 7322], true),
+  strokes([0, 7345, 7346], [0, 0, 7322, 0]),
+  strokes([0, 7341, 7342], [7322, 0, 0, 0]),
+  strokes([0, 7321, 7323], [7322, 7322, 7322, 7322]),
+  strokes([0, 7328, 7329]),
+  strokes([0, 7324, 7325]),
+  strokes([0, 7332], null, true),
 ]
 const wacky = {
-  pyramid: [0, 7374, 7375],
-  'drippy-paint': [7380, 7343, 0],
-  fracture: [0, 7318, 0],
-  'triangle-swirls': [0, 7369, 0],
-  'green-hoops': [0, 7356, 0],
-  'pixie-dust': [7361, 7362, 7363],
-  kooshie: [0, 7377, 0],
-  'leaky-pen': [0, 7365, 0],
-  'scratchy-pen': [0, 7385, 0],
-  'spiral-pen': [0, 7387, 7388],
-  'zig-zag-pen': [0, 7364, 0],
-  bricks: [7353, 0, 0],
-  logs: [7371, 0, 0],
-  window: [0, 7355, 0],
-  'french-door': [0, 7378, 0],
-  'wood-door': [0, 7357, 0],
-  roof: [0, 7376, 0],
-  'dot-to-dots': [7384, 0, 0],
-  'abc-text': [7431, 0, 0],
-  rainbow: [0, 7432, 0],
-  'color-tiles': [0, 7373, 0],
-  kaleidoscope: [0, 7382, 0],
-  splats: [0, 7386, 0],
-  'fractal-trees': [7379, 0, 0],
+  pyramid: strokes([0, 7374, 7375], null, true),
+  'drippy-paint': { ...strokes([0, 7343]), special: 7380 },
+  fracture: strokes([0, 7318], null, true),
+  'triangle-swirls': strokes([0, 7369]),
+  'green-hoops': strokes([0, 7356]),
+  'pixie-dust': strokes([7361, 7362, 7363], null, true),
+  kooshie: strokes([0, 7377], null, true),
+  'leaky-pen': strokes([0, 7365], null, true),
+  'scratchy-pen': strokes([0, 7385], null, true),
+  'spiral-pen': strokes([0, 7387, 7388]),
+  'zig-zag-pen': strokes([0, 7364]),
+  bricks: each(7353),
+  logs: each(7371),
+  window: strokes([0, 7355]),
+  'french-door': strokes([0, 7378]),
+  'wood-door': strokes([0, 7357]),
+  roof: strokes([0, 7376]),
+  'dot-to-dots': each(7384),
+  'abc-text': each(7431),
+  rainbow: strokes([0, 7432], null, true),
+  'color-tiles': strokes([0, 7373]),
+  kaleidoscope: strokes([0, 7382]),
+  splats: strokes([0, 7386], null, true),
+  'fractal-trees': strokes([7379, 0]),
 }
 
-function cues(options) {
-  if (Object.hasOwn(drawing, options.tool)) return drawing[options.tool]
-  if (!['brush', 'paint', 'paintbrush'].includes(options.tool)) return null
-  const variant = options.variant.toLowerCase().replaceAll(' ', '-')
-  if (options.mode === 'wacky') return wacky[variant]
-  return realistic[paintBrushIndex(options)]
+function soundsFor({ tool, variant = '', mode, fill, ...options }) {
+  const name = variant.toLowerCase().replaceAll(' ', '-')
+  if (Object.hasOwn(drawing, tool)) return shaping[fill && shaping[`filled-${name}`] ? `filled-${name}` : name] ?? drawing[tool]
+  if (tool === 'bucket') return { begin: mode === 'blend' ? 7215 : name === 'solid' ? 7217 : 7216, lingers: true }
+  if (tool === 'scissors') return cutting[name]
+  if (!['brush', 'paint', 'paintbrush'].includes(tool)) return null
+  return mode === 'wacky' ? wacky[name] : realistic[paintBrushIndex({ variant, ...options })]
 }
 
-export function createPaintAudio(base, engine = base ? soundEngine() : null) {
-  const playing = new Map()
-  let current = null
-  let movement = null
-  let lastDirection = -1
+const rest = 50
+const interval = 10
+
+export function createPaintAudio(base, engine = base ? soundEngine() : null, now = () => performance.now()) {
+  const voices = new Map()
+  let held = null
 
   const url = id => `${base}wacky-sounds/${id}.mp3`
 
-  // Each cue has one voice: asking for it again restarts it.
-  function clip(id, loop = false) {
-    if (!base || !id) return null
-    playing.get(id)?.stop()
+  // Each sound has one voice: asking for it again restarts it.
+  function play(id, loop = false) {
+    voices.get(id)?.stop()
     const voice = engine.play(url(id), { loop, volume: 0.42 })
-    playing.set(id, voice)
-    return voice
+    voices.set(id, voice)
+  }
+  const quiet = id => { if (id) voices.get(id)?.stop() }
+  const playing = id => Boolean(id && voices.get(id)?.playing)
+
+  function turn({ sounds, heading }, dx, dy) {
+    if (!sounds.turns) return
+    const across = Math.abs(dx) > Math.abs(dy)
+    const by = across ? dx : dy
+    const side = by > 0 ? across ? 1 : 0 : by < 0 ? across ? 3 : 2 : -1
+    const axis = across ? 'x' : 'y'
+    const id = sounds.turns[side]
+    if (!id || heading[axis] === side) return
+    for (const other of sounds.turns) quiet(other)
+    play(id)
+    heading[axis] = side
+  }
+
+  // The program does this each time it looks at the pointer (0x136e22).
+  function poll() {
+    if (!held) return
+    const { sounds, last, at } = held
+    const moved = at.x !== last.x || at.y !== last.y
+    held.last = at
+    quiet(sounds.end)
+    if (playing(sounds.begin)) return
+    if (sounds.loop) {
+      const running = playing(sounds.loop)
+      if (sounds.steady) {
+        if (!running) play(sounds.loop, true)
+      } else if (moved) {
+        if (!running) play(sounds.loop, true)
+        held.movedAt = now()
+      } else if (running && now() - held.movedAt > rest) quiet(sounds.loop)
+    }
+    if (moved) turn(held, at.x - last.x, at.y - last.y)
   }
 
   function stop(complete = false) {
-    movement?.stop()
-    movement = null
-    if (complete) clip(current?.[2])
-    current = null
-    lastDirection = -1
+    if (!held) return
+    const { sounds, timer } = held
+    clearInterval(timer)
+    held = null
+    if (sounds.lingers) return
+    for (const id of [sounds.begin, sounds.loop, sounds.special, ...sounds.turns ?? []]) quiet(id)
+    if (complete && sounds.end) play(sounds.end)
   }
 
   return {
     prepare(options) {
-      const next = base && cues(options)
-      if (next) for (const id of new Set(next.flat())) if (id) engine.prepare(url(id))
+      const sounds = base && soundsFor(options)
+      if (!sounds) return
+      const { begin, loop, end, special, turns = [] } = sounds
+      for (const id of new Set([begin, loop, end, special, ...turns ?? []])) if (id) engine.prepare(url(id))
     },
-    start(options) {
+    start(options, point) {
       stop()
-      current = cues(options)
-      if (!current) return
-      const [begin, loop] = current
-      if (begin) clip(begin)
-      else if (loop) movement = clip(loop, true)
+      const sounds = base && soundsFor(options)
+      if (!sounds) return
+      if (sounds.begin) play(sounds.begin)
+      held = { sounds, last: point, at: point, movedAt: now(), heading: {}, timer: sounds.loop || sounds.turns ? setInterval(poll, interval) : null }
     },
-    move(from, to) {
-      if (!current || movement && !current[3]) return
-      const dx = to.x - from.x
-      const dy = to.y - from.y
-      if (Math.hypot(dx, dy) < 2) return
-      const direction = Math.abs(dx) > Math.abs(dy) ? dx > 0 ? 1 : 3 : dy > 0 ? 2 : 0
-      if (movement && direction === lastDirection) return
-      const id = current[3]?.[direction] || current[1]
-      if (!id) return
-      movement?.stop()
-      movement = clip(id, true)
-      lastDirection = direction
+    move(point) { if (held) held.at = point },
+    // A brush left something on the page. Paint already dripping isn't cut short.
+    mark(patient = false) {
+      const id = held?.sounds.special
+      if (id && !(patient && playing(id))) play(id)
     },
     stop,
     destroy() {
-      for (const voice of playing.values()) voice.stop()
-      playing.clear()
+      if (held) clearInterval(held.timer)
+      held = null
+      for (const voice of voices.values()) voice.stop()
+      voices.clear()
     },
   }
 }

@@ -42,9 +42,10 @@ export function createSoundEngine({ Context, load, target } = {}) {
     muted: false,
     play(url, { loop = false, volume = 1, always = false } = {}) {
       if (this.muted && !always) volume = 0;
-      let source = null, gain = null, stopped = false;
+      let source = null, gain = null, stopped = false, ended = false;
       const handle = {
         url, loop,
+        get playing() { return !stopped && !ended; },
         stop() {
           if (stopped) return;
           stopped = true;
@@ -62,18 +63,18 @@ export function createSoundEngine({ Context, load, target } = {}) {
       const asked = performance.now();
       function start(buffer) {
         // A one-shot that arrives late would sound detached from its gesture.
-        if (stopped || !loop && performance.now() - asked > 250) return;
+        if (stopped || !loop && performance.now() - asked > 250) { ended = true; return; }
         gain = context.createGain();
         gain.gain.value = volume;
         source = context.createBufferSource();
         source.buffer = buffer;
         source.loop = loop;
         source.connect(gain).connect(context.destination);
-        source.onended = () => { source.disconnect(); gain.disconnect(); };
+        source.onended = () => { ended = true; source.disconnect(); gain.disconnect(); };
         source.start();
       }
       const entry = decoded(url);
-      if (entry.buffer) start(entry.buffer); else entry.ready.then(start, () => {});
+      if (entry.buffer) start(entry.buffer); else entry.ready.then(start, () => { ended = true; });
       return handle;
     },
   };

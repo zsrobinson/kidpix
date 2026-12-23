@@ -426,6 +426,7 @@ const paint = createPaint(canvas, {
   includeForeground: false,
   get pencilPredictionPreview() { return pencilPreview.enabled; },
   onBigErase: () => clearPicture(),
+  ensureFont: name => ensureFace(resolveBundledFace(name)),
   onSelectionChange: () => queueMicrotask(() => {
     if (stickerRequest && stickerRequest.identity !== paint.stickerIdentity) retireSticker();
     updateActionMotion();

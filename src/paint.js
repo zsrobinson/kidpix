@@ -11,6 +11,7 @@ import { selectNativeShape, drawNativeShape, drawNativeSprayFrame } from './nati
 import { createNativeMovingPaint } from './native-moving-paint.js'
 import { createNativeBrushTracking, nativeBrushLine, resolveNativeBrushLineSpacing } from './native-brush-tracking.js'
 import { createNativeMarkerStroke } from './native-marker.js'
+import { ABC_FONT, loadWackyArt, startWackyStroke, wackyArtNames, wackyLine, wackyName } from './wacky-brushes.js'
 
 const shapes = new Set(['line', 'curve', 'rectangle', 'ellipse', 'polygon'])
 const drawingTools = new Set(['pencil', 'chalk', 'crayon', 'marker'])
@@ -233,12 +234,90 @@ export function createPaint(canvas, hooks = {}) {
     },
   })
 
+  // Strokes let go of whose paint is still moving: drips and pixie dust.
+  let settling = []
+  let wackyRender = null
+  const wackyArt = new Map()
+
+  const isWacky = brush => brush.tool === 'brush' && brush.mode === 'wacky'
+
+  function wackyReady(variant) {
+    const name = wackyName(variant)
+    if (!wackyArt.has(name)) {
+      const entry = { art: null }
+      entry.ready = Promise.all([
+        loadWackyArt(wackyArtNames(variant), originalTools, loadAsset),
+        name === 'abc-text' ? hooks.ensureFont?.(ABC_FONT) : null,
+      ]).then(([art]) => { entry.art = art })
+      entry.ready.catch(() => wackyArt.delete(name))
+      wackyArt.set(name, entry)
+    }
+    return wackyArt.get(name)
+  }
+
+  function beginWacky(common, point, event) {
+    const { options: brush } = common
+    const { art: pieces } = wackyReady(brush.variant)
+    if (!pieces) return null
+    const color = brush.color.slice(1).match(/../g).map(value => parseInt(value, 16))
+    const current = { ...common, type: 'wacky', nativeDabs: true, random: Math.random, step: 0 }
+    if (common.dab && common.image) {
+      current.nativeTracking = createNativeBrushTracking({ spacing: 1, lineSpacing: 1 })
+      for (const emission of current.nativeTracking.begin(nativePoint(point))) drawDab(current, emission)
+    }
+    current.stroke = startWackyStroke(brush.variant, {
+      ink: preview, clear: clearPreview, make: makeSurface, page: { width, height }, art: pieces, color,
+      under() { compose(sample, { includeForeground: false }); return sample },
+      ordinal: Math.max(1, Math.min(3, (brush.sizeIndex ?? 1) + 1)),
+      text: brush.brushText, sound: patient => paintAudio.mark(patient), keys: strokeKeys(event),
+    }, nativePoint(point), performance.now())
+    return current
+  }
+
+  const strokeKeys = event => ({ shift: event.shiftKey, option: event.altKey, control: event.ctrlKey, command: event.metaKey || event.ctrlKey })
+
+  function endWacky(current) {
+    current.nativeTracking?.end()
+    current.stroke.end(performance.now())
+    if (current.stroke.drawn) commitPreview(current, 'brush')
+    else clearPreview()
+    current.stroke.setInk(art)
+    settling.push(current.stroke)
+    pollWacky()
+  }
+
+  function pollWacky() {
+    if (wackyRender !== null) return
+    wackyRender = requestAnimationFrame(() => {
+      wackyRender = null
+      const now = performance.now()
+      settling = settling.filter(stroke => stroke.tick(now))
+      const alive = gesture?.type === 'wacky' && gesture.stroke.tick(now)
+      render()
+      if (alive || settling.length) pollWacky()
+    })
+  }
+
+  function settleWacky() {
+    for (const stroke of settling) stroke.finish(art)
+    settling = []
+  }
+
   function brushAsset(brush) {
     if (brush.asset) return brush.asset
     if (!originalTools) return null
-    const dab = originalDab(brush)
+    const dab = brushDab(brush)
     if (dab) return `${originalTools}brushes/${dab.id}.png`
     return null
+  }
+
+  // Drippy Paint runs its drips off an ordinary round line.
+  function brushDab(brush) {
+    const line = isWacky(brush) && wackyLine(brush.variant)
+    if (!line) return originalDab(brush)
+    const tier = Math.max(0, Math.min(2, brush.sizeIndex ?? 1))
+    return { id: line + tier, sizeOrdinal: tier + 1, spacing: 1, jitter: 0, shadow: 0, glint: 0, density: 0, spatter: 0,
+      dryOut: 0, shadowBias: 0, glintBias: 0, textureBias: 1, blendClass: 'generic' }
   }
 
   function loadAsset(asset) {
@@ -270,9 +349,11 @@ export function createPaint(canvas, hooks = {}) {
   }
 
   function visibleInk() {
-    if (!movingPaint.active) return art
+    if (!movingPaint.active && !settling.length) return art
     snapshotInk.clearRect(0, 0, width, height)
     snapshotInk.drawImage(art.canvas, 0, 0)
+    // Kept as they will end up, so undoing a later stroke can't freeze a drip.
+    for (const stroke of settling) stroke.finish(snapshotInk)
     movingPaint.drawTo(snapshotInk)
     return snapshotInk
   }
@@ -283,6 +364,7 @@ export function createPaint(canvas, hooks = {}) {
 
   function loadSnapshot(state) {
     movingPaint.discard()
+    settling = []
     art.putImageData(state.image, 0, 0)
     background = state.background
     foreground = state.foreground
@@ -312,6 +394,8 @@ export function createPaint(canvas, hooks = {}) {
     // dabs when interrupted, with one undo checkpoint before tool cleanup.
     if (current?.nativeTracking && current.type === 'stroke') commitPreview(current)
     if (current?.type === 'native-moving') finishMovingStroke(current)
+    if (current?.type === 'wacky') endWacky(current)
+    settleWacky()
     movingPaint.flush()
     paintAudio.stop()
     soundStroke = null
@@ -389,6 +473,8 @@ export function createPaint(canvas, hooks = {}) {
       if (includePreview && active && active.type !== 'native-moving') overlayStrokeTo(context, active, displaySource)
     }
     movingPaint.drawTo(context)
+    for (const stroke of settling) stroke.show(context)
+    if (includePreview && active?.type === 'wacky') active.stroke.show(context)
     if (includeForeground) renderForegroundTo(context)
     context.restore()
   }
@@ -974,7 +1060,7 @@ export function createPaint(canvas, hooks = {}) {
     }
     if (tool === 'sound' && brush.mode === 'hands-free') return
     const image = cachedAsset(brushAsset(brush))
-    const dab = originalDab(brush)
+    const dab = brushDab(brush)
 
     if ((pendingShape?.type === 'curve' || pendingShape?.points) && !claimContact(event)) return
     if (pendingShape?.type === 'curve') {
@@ -1025,7 +1111,7 @@ export function createPaint(canvas, hooks = {}) {
     }
 
     if (!claimContact(event)) return
-    paintAudio.start(brush)
+    paintAudio.start(brush, point)
     clearPreview()
     const common = { start: point, end: point, options: brush, pointerId: event.pointerId, image, dab, nativeShapes }
     if (dab?.blendClass === 'marker' && image) common.nativeMarker = markerStroke(brush, dab)
@@ -1068,6 +1154,10 @@ export function createPaint(canvas, hooks = {}) {
       mixPixels(sample, preview, point, brush)
       if (brush.mode === 'mega' || variant === 'mega') commitPreview(common)
       else gesture = { ...common, type: 'mixer', last: point, remainder: 0 }
+    } else if (isWacky(brush)) {
+      gesture = beginWacky(common, point, event)
+      if (gesture) pollWacky()
+      else { releaseContact(); paintAudio.stop() }
     } else {
       if (tool === 'eraser') brush.color = '#ffffff'
       const random = makeRandom(Math.floor(point.x * 14399 + point.y * 131 + performance.now()))
@@ -1122,10 +1212,17 @@ export function createPaint(canvas, hooks = {}) {
     const current = gesture
     clearPrediction()
     let predictionSampleAfter = predictionAfter
-    paintAudio.move(current.end, point)
+    paintAudio.move(point)
     current.end = point
     if (current.type === 'native-moving') {
       movingPaint.move(point)
+    } else if (current.type === 'wacky') {
+      current.stroke.setKeys(strokeKeys(event))
+      for (const entry of pointerSamples(event)) {
+        const at = nativePoint(pointFor(entry))
+        if (current.nativeTracking) for (const emission of current.nativeTracking.track(at)) drawDab(current, emission)
+        current.stroke.move(at, performance.now())
+      }
     } else if (current.type === 'shape') {
       current.end = constrain(current.start, point, current.shape, event.shiftKey)
       drawShape(current, current.end)
@@ -1182,13 +1279,17 @@ export function createPaint(canvas, hooks = {}) {
     clearPrediction()
     const current = gesture
     stopNativeBrushPolling(current)
-    if (current.nativeTracking) current.nativeTracking.end()
+    if (current.type === 'wacky') handleMove(event)
+    else if (current.nativeTracking) current.nativeTracking.end()
     else handleMove(event)
     gesture = null
     releaseContact()
     paintAudio.stop(true)
     if (current.type === 'native-moving') {
       finishMovingStroke(current)
+    } else if (current.type === 'wacky') {
+      endWacky(current)
+      render()
     } else if (current.type === 'select') {
       completeSelection(current.selection, current.options)
       render()
@@ -1328,6 +1429,7 @@ export function createPaint(canvas, hooks = {}) {
       return nativeSprayAssets.load(moving ? 'moving-spray' : 'spray', id)
     }
     if (brush.tool !== 'eyedropper') { shapeBankId = null; nextNativeShape = null }
+    if (isWacky(brush)) return Promise.all([wackyReady(brush.variant).ready, loadAsset(brushAsset(brush))])
     const asset = brushAsset(brush)
     if (options.variant === 'cookie-cutter' && originalTools && !cutoutRequest) {
       cutoutRequest = fetch(`${originalTools}cutouts/regions.json`).then(response => {

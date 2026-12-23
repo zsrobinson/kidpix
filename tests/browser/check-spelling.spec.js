@@ -46,6 +46,8 @@ test('goes through every text box, changing, skipping and learning', async ({ pa
   await expect(boxes(page).last()).toHaveText('wuz it an elephant');
   await page.locator('#hit-layer [data-action="undo"]').click();
   await expect(boxes(page).last()).toHaveText('wuz it an elefant');
+  // The open picture is kept a moment after the last change.
+  await page.waitForTimeout(1500);
   await page.reload();
   await expect(boxes(page)).toHaveCount(2);
   await check(page);

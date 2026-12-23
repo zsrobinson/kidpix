@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 const click = (page, action) => page.locator(`[data-action="${action}"]`).last().evaluate(node => node.click());
+const confirmPrint = page => page.locator('dialog[open]').getByRole('button', { name: 'Print', exact: true }).click();
 const object = { id: 'font', kind: 'text', x: 100, y: 100, width: 235, height: 100, text: 'Font output', font: 'KPX Native Catchup', size: 32, color: '#000000' };
 async function open(page, data) {
   await page.locator('#picture-file').setInputFiles({ name: 'fonts.kidpix-web', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
@@ -50,9 +51,9 @@ for (const command of ['export', 'print', 'flipbook']) test(`${command} fails vi
   await expect.poll(() => calls).toBeGreaterThan(0);
   let downloads = 0; page.on('download', () => downloads++);
   await page.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; });
-  await click(page, command); await expect(page.locator('#status')).toContainText('Retry');
+  await click(page, command); if (command === 'print') await confirmPrint(page); await expect(page.locator('#status')).toContainText('Retry');
   expect(downloads).toBe(0); expect(await page.evaluate(() => window.printCalls)).toBe(0);
-  await page.unroute('**/fonts/*.ttf?*'); await click(page, command);
+  await page.unroute('**/fonts/*.ttf?*'); await click(page, command); if (command === 'print') await confirmPrint(page);
   if (command === 'export') await expect.poll(() => downloads).toBe(1);
   if (command === 'print') await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
   if (command === 'flipbook') await expect(page.locator('#status')).toContainText('Picture added as slide 1');

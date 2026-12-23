@@ -12,7 +12,7 @@ for(const [name,id] of cases)for(const input of ['pointer','Space'])test(`${name
   release();await page.evaluate(async id=>{const i=new Image();i.src=`/original/ui/button-animations/${id}-1.png`;await i.decode();},id);
   await expect(a).toBeHidden();expect(await b.evaluate(b=>b===oldButton)).toBe(true);
   if(input==='pointer')await page.mouse.up();else await page.keyboard.up(' ');
-  if(name==='new')await page.locator('#dialog-actions').getByRole('button',{name:'Cancel',exact:true}).click();
+  if(name!=='help')await page.locator('dialog[open]').getByRole('button',{name:'Cancel',exact:true}).click();
   await b.hover();await page.mouse.move(500,400);await expect(a).toBeVisible();await expect(a).toHaveAttribute('data-state',name==='help'?'2':'0');
   expect(await page.evaluate(()=>calls)).toEqual([name]);expect(await page.evaluate(()=>cues.filter(s=>/easel-(1004|1007)/.test(s)).length)).toBe(0);
  }finally{release();await page.mouse.up();await page.keyboard.up(' ');}
@@ -20,7 +20,7 @@ for(const [name,id] of cases)for(const input of ['pointer','Space'])test(`${name
 for(const [name,id] of cases)test(`${name} failed decode remains usable and reentry retries`,async({page})=>{
  await page.route(`**/button-animations/${id}-1.png*`,r=>r.abort());await page.addInitScript(()=>window.print=()=>{});await page.goto('/');await setTitle(page,'Changed');
  const b=page.locator(`#hit-layer [data-action="${name}"]`),a=page.locator(`[data-native-command-motion="${name}"]`);await b.click();
- if(name==='new')await page.locator('#dialog-actions').getByRole('button',{name:'Cancel',exact:true}).click();
+ if(name!=='help')await page.locator('dialog[open]').getByRole('button',{name:'Cancel',exact:true}).click();
  await expect(a).toBeHidden();await page.unroute(`**/button-animations/${id}-1.png*`);await page.mouse.move(500,400);await b.hover();await page.mouse.move(500,400);await expect(a).toBeVisible();await expect(a).toHaveAttribute('data-state',name==='help'?'2':'0');
 });
 for(const [name,id] of cases)for(const input of ['pointer','Space'])test(`pending semantic ${name} during held Save ${input} preserves command availability`,async({page})=>{
@@ -30,6 +30,6 @@ for(const [name,id] of cases)for(const input of ['pointer','Space'])test(`pendin
  const held=page.locator('#hit-layer [data-action="save"]');if(input==='pointer'){await held.hover();await page.mouse.down();}else{await held.focus();await page.keyboard.down(' ');}
  await page.locator(`#hit-layer [data-action="${name}"]`).evaluate(b=>b.click());expect(await page.evaluate(()=>calls)).toEqual([name]);
  if(input==='pointer')await page.mouse.up();else await page.keyboard.up(' ');
- expect(await page.evaluate(()=>calls)).toEqual(name==='new'?[name]:[name,'save']);await expect(page.locator('dialog')).toBeVisible();
+ expect(await page.evaluate(()=>calls)).toEqual(name==='help'?[name,'save']:[name]);await expect(page.locator('dialog[open]')).toBeVisible();
  }finally{release();await page.mouse.up();await page.keyboard.up(' ');}
 });

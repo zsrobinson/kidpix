@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 const click = (page, action) => page.locator(`[data-action="${action}"]`).last().evaluate(node => node.click());
+const confirmPrint = page => page.locator('dialog[open]').getByRole('button', { name: 'Print', exact: true }).click();
 const editor = page => page.locator('.object-text').first();
 async function start(page) {
   await page.goto('/'); await click(page, 'tray:text');
@@ -158,13 +159,13 @@ for (const command of ['export', 'print', 'flipbook']) test(`${command} cannot o
   await start(page); const held = await gate(page); await open(page); await expect.poll(held.calls).toBe(1);
   let downloads = 0; page.on('download', () => downloads++);
   await page.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; });
-  await click(page, command);
+  await click(page, command); if (command === 'print') await confirmPrint(page);
   await click(page, 'tray:draw');
   await page.locator('#paper-canvas').click({ position: { x: 250, y: 240 } });
   held.release(); await expect(page.locator('#status')).toContainText('Picture changed');
   expect(downloads).toBe(0); expect(await page.evaluate(() => window.printCalls)).toBe(0);
-  await click(page, command);
+  await click(page, command); if (command === 'print') await confirmPrint(page);
   if (command === 'export') await expect.poll(() => downloads).toBe(1);
-  if (command === 'print') expect(await page.evaluate(() => window.printCalls)).toBe(1);
+  if (command === 'print') await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
   if (command === 'flipbook') await expect(page.locator('#status')).toContainText('Picture added as slide 1');
 });

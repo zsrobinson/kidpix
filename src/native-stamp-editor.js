@@ -429,6 +429,8 @@ async function openStampEditor(stamp, initialColor, onSave, signal) {
     await Promise.all([...stage.querySelectorAll('img')].map(image => image.decode()));
     if (signal.aborted) { finish(); return closed; }
     document.body.append(dialog);
+    // Lets go of any button still held down behind the dialog.
+    document.dispatchEvent(new Event('dialogopening'));
     dialog.showModal();
     canvas.focus();
   } catch (error) {

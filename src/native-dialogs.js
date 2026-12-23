@@ -83,6 +83,8 @@ function openShell({ rect, label, build }) {
       event.stopPropagation();
     });
     document.body.append(dialog);
+    // Lets go of any button still held down behind the dialog.
+    document.dispatchEvent(new Event('dialogopening'));
     dialog.showModal();
     (dialog.querySelector('[autofocus]') ?? stage.querySelector('[data-command="1396"]') ?? dialog).focus?.({ preventScroll: true });
     dialog.querySelector('input[autofocus]')?.select();
@@ -409,6 +411,29 @@ export function openPanel({ heading, message, content, actions, width = 496, hei
       ui.stage.append(panel);
       return () => buttons.at(-1)?.click();
     },
+  });
+}
+
+// How a picture goes onto paper: one sheet, or a poster of four or nine.
+export function askPrint() {
+  return openPanel({
+    heading: 'Print', width: 500, height: 330,
+    content(ui) {
+      const form = make('div', 'print-form');
+      const radio = (name, value, label, checked) => `<label><input type="radio" name="${name}" value="${value}"${checked ? ' checked' : ''}><span>${label}</span></label>`;
+      form.innerHTML = `<fieldset><legend>Print Mode</legend>${radio('mode', 'page', 'Full Page', true)}${radio('mode', 'poster', 'Poster')}
+          <div class="print-sizes">${radio('across', '2', '2 x 2 Pages', true)}${radio('across', '3', '3 x 3 Pages')}</div></fieldset>
+        <fieldset><legend>Options</legend><label><input type="checkbox" name="fit" checked><span>Fit to page</span></label>
+          <label><input type="checkbox" name="reverse"><span>Reverse print</span></label></fieldset>`;
+      const sync = () => { for (const input of form.querySelectorAll('[name="across"]')) input.disabled = form.querySelector('[name="mode"]:checked').value !== 'poster'; };
+      form.addEventListener('change', sync);
+      sync();
+      return form;
+    },
+    actions: [['Cancel', null, { cancel: true }], ['Print', () => {
+      const value = name => document.querySelector(`.print-form [name="${name}"]:checked`)?.value;
+      return { across: value('mode') === 'poster' ? Number(value('across')) : 1, fit: Boolean(value('fit')), reverse: Boolean(value('reverse')) };
+    }, { focus: true }]],
   });
 }
 

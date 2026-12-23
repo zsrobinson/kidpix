@@ -22,7 +22,8 @@ import { attachLibraryDrag } from './library-drag.js';
 import { createAutosave, openDocuments } from './autosave.js';
 import { createPronunciations } from './pronunciations.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
-import { askDocument, askFlatten, askFrame, askLetters, askName, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel } from './native-dialogs.js';
+import { askDocument, askFlatten, askFrame, askLetters, askName, askPrint, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel } from './native-dialogs.js';
+import { printPicture } from './print-slides.js';
 import { createMyMedia } from './my-media.js';
 import { askImport, placedGraphic, placedPage } from './import-picture.js';
 import { createSoundRecorder } from './sound-recorder.js';
@@ -76,6 +77,7 @@ let pathPointer = null;
 let nativeUi;
 let nativeSprites;
 let nativeRollovers;
+document.addEventListener('dialogopening', () => nativeRollovers?.cancel());
 let nativeTrays = {};
 let disconnectTraySprites;
 let libraryManifest;
@@ -2182,7 +2184,10 @@ const commands = {
   'select-text': () => { scene.selectAllText(); },
   spelling: () => preferences.set({ spelling: !preferences.values.spelling }),
   export: () => rasterCommand(() => savePng(`${title.value || 'Kid Pix'}.png`, createComposite())),
-  print: () => rasterCommand(() => window.print()),
+  print: async () => {
+    const choice = await askPrint();
+    if (choice) rasterCommand(() => { printPicture(createComposite(), choice).catch(() => showStatus('Could not print the picture.')); });
+  },
   stereo: exportStereo,
   clear: clearPicture,
   play: () => { if (!state.playing) playUiSound(1003); playPicture(); },

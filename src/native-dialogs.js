@@ -409,7 +409,7 @@ export function openPanel({ heading, message, content, actions, width = 496, hei
       ui.onReady?.();
       panel.append(row);
       ui.stage.append(panel);
-      return () => buttons.at(-1)?.click();
+      return ui.enter ?? (() => buttons.at(-1)?.click());
     },
   });
 }
@@ -434,6 +434,68 @@ export function askPrint() {
       const value = name => document.querySelector(`.print-form [name="${name}"]:checked`)?.value;
       return { across: value('mode') === 'poster' ? Number(value('across')) : 1, fit: Boolean(value('fit')), reverse: Boolean(value('reverse')) };
     }, { focus: true }]],
+  });
+}
+
+// Goes through the unknown words one at a time. `next` gives the word and its
+// suggestions, or nothing when the check is over.
+export function openSpelling({ next, change, learn }) {
+  return openPanel({
+    heading: 'Check Spelling', width: 580, height: 400, actions: [],
+    content(ui) {
+      const form = make('div', 'spelling-form'), fields = make('div', 'spelling-fields'), side = make('div', 'spelling-side');
+      const unknown = make('output', 'spelling-word'), field = make('input'), list = make('div', 'spelling-list');
+      field.type = 'text'; field.spellcheck = false; field.autocomplete = 'off'; field.setAttribute('autocapitalize', 'off'); field.setAttribute('autocorrect', 'off');
+      // A plain list: Safari on iPad shows a list box as one collapsed row.
+      list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Suggestions:'); list.tabIndex = 0;
+      const pick = option => {
+        for (const item of list.children) item.setAttribute('aria-selected', String(item === option));
+        option.scrollIntoView({ block: 'nearest' });
+        field.value = option.textContent;
+      };
+      for (const [text, control] of [['Unknown word:', unknown], ['Change to:', field], ['Suggestions:', list]]) {
+        const label = make(control === list ? 'div' : 'label');
+        label.append(make('span', '', text), control);
+        fields.append(label);
+      }
+      const show = () => {
+        const found = next();
+        if (!found) { ui.close('completed'); return; }
+        unknown.textContent = found.word;
+        list.replaceChildren(...found.suggestions.map((word, index) => {
+          const option = make('div', '', word);
+          option.setAttribute('role', 'option');
+          option.setAttribute('aria-selected', String(index === 0));
+          return option;
+        }));
+        list.scrollTop = 0;
+        field.value = found.suggestions[0] ?? found.word;
+        ui.dialog.classList.toggle('below', found.above);
+        field.select();
+      };
+      const apply = () => { change(field.value.trim()); show(); };
+      const optionAt = event => event.target.closest('[role="option"]');
+      list.addEventListener('click', event => { const option = optionAt(event); if (option) pick(option); });
+      list.addEventListener('dblclick', event => { if (optionAt(event)) apply(); });
+      list.addEventListener('keydown', event => {
+        const step = { ArrowDown: 1, ArrowUp: -1 }[event.key], at = [...list.children].findIndex(item => item.getAttribute('aria-selected') === 'true');
+        if (!step) return;
+        event.preventDefault();
+        if (list.children[at + step]) pick(list.children[at + step]);
+      });
+      for (const [text, run] of [['Change', apply], ['Skip', show], ['Learn', () => { learn(); show(); }], ['Done', () => ui.close(null)]]) {
+        const button = framePill(make('button', `pack-pill${text === 'Done' ? ' cancel' : ''}`, text));
+        button.type = 'button';
+        button.addEventListener('click', run);
+        side.append(button);
+      }
+      field.setAttribute('autofocus', '');
+      ui.dialog.classList.add('spelling');
+      ui.enter = apply;
+      form.append(fields, side);
+      show();
+      return form;
+    },
   });
 }
 

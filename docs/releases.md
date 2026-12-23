@@ -2,6 +2,15 @@
 
 The current public build identifies its version, source revision and build time at [version.json](https://kidpix.zsrobinson.com/version.json). About also displays the version. Release validation includes the built-app browser suite and a repeat against the public site.
 
+## 0.34.0
+
+- Add Small Kids Mode: the ten crayons, the letter stamps with their recorded names, the clipboard buttons and the shorter menus. Print, Undo and the Slide Show close as they did.
+- Let one text box mix fonts, sizes, colors and styles. Formatting applies to the chosen letters or to the next ones typed, through copy, paste, Undo, saving and export.
+- Add Check Spelling, with suggestions that allow for spelling by sound. Learned words stay in the browser.
+- Ask how to print: a full page, or a poster of 2 x 2 or 3 x 3 sheets, fitted or at its own size, and reversed for transfers.
+- Ask how an imported picture should fill the page, make stickers from movies, animations and text, and choose a picture's name in Save Picture As.
+- Show the Stop button while a picture plays and the Help cursor under Extended Help, and light Undo while typing. Slide Show exports in 3D and waits for its stickers.
+
 ## 0.33.0
 
 - Rebuild the Wacky Paint brushes, the Mega Mixer, the Mixer Wand, Sound Art and Hands-free from the original program, with its paint sounds. The Big Eraser's page effects move as they did.

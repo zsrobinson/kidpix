@@ -705,6 +705,33 @@ export function createScene(root, surface, onChange) {
         animated: Boolean(object.animation) || kind === 'video', playing: previews.has(object.id), loop: Boolean(object.pathLoop),
         path: path ?? (mode !== 'text' && object.path?.length ? object.path : null) };
     },
+    // The letters a check has stopped at, and whether they are high on the page.
+    markLetters(id, start, end) {
+      const editor = id && editorFor(id), highlights = globalThis.CSS?.highlights;
+      highlights?.delete('kidpix-word');
+      if (!editor) return false;
+      const range = document.createRange(), walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      let at = 0, begun = false;
+      for (let node; (node = walker.nextNode()); at += node.length) {
+        if (!begun && start < at + node.length) { range.setStart(node, start - at); begun = true; }
+        if (begun && end <= at + node.length) { range.setEnd(node, end - at); break; }
+      }
+      if (globalThis.Highlight) highlights?.set('kidpix-word', new Highlight(range));
+      const word = range.getBoundingClientRect(), page = surface.getBoundingClientRect();
+      return word.top + word.height / 2 < page.top + page.height / 2;
+    },
+    replaceLetters(id, start, end, letters) {
+      flushText();
+      const object = objects.find(item => item.id === id);
+      if (!object || object.kind !== 'text') return;
+      const prior = snapshot();
+      replaceText(object, start, end, letters);
+      textRevision++;
+      render();
+      fitText(object);
+      changed(prior);
+      notify();
+    },
     startDrag(event, corner) { startDrag(event, current(), corner); },
     get typing() { return Boolean(before && typingOwner && !isFresh(typingOwner.object)); },
     deselect() {

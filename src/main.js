@@ -21,8 +21,9 @@ import { createObjectFrame } from './object-frame.js';
 import { attachLibraryDrag } from './library-drag.js';
 import { createAutosave, openDocuments } from './autosave.js';
 import { createPronunciations } from './pronunciations.js';
+import { loadSpeller, wordsIn } from './spelling.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
-import { askDocument, askFlatten, askFrame, askLetters, askName, askPrint, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel } from './native-dialogs.js';
+import { askDocument, askFlatten, askFrame, askLetters, askName, askPrint, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel, openSpelling } from './native-dialogs.js';
 import { printPicture } from './print-slides.js';
 import { createMyMedia } from './my-media.js';
 import { askImport, placedGraphic, placedPage } from './import-picture.js';
@@ -163,7 +164,7 @@ app.innerHTML = `
           ])}
           ${menu('Edit', [
             ['undo', 'Undo'], ['redo', 'Redo'], ['-'], ['edit:cut', 'Cut'], ['edit:copy', 'Copy'], ['edit:paste', 'Paste'], ['select-text', 'Select All Text', 'paint'],
-            ['-', 'paint'], ['spelling', 'Check Spelling As You Type', 'paint'], ['-', 'paint'], ['enlarge', 'Enlarge to Fill Canvas', 'paint'],
+            ['-', 'paint'], ['check-spelling', 'Check Spelling…', 'paint'], ['spelling', 'Check Spelling As You Type', 'paint'], ['-', 'paint'], ['enlarge', 'Enlarge to Fill Canvas', 'paint'],
             ['-', 'slides'], ['slide-delete', 'Delete Slide', 'slides'], ['-'], ['preferences', 'Kid Pix Preferences…'],
           ])}
           ${menu('Import', [
@@ -1645,6 +1646,37 @@ async function prepareRaster() {
   assertTextFontsReady(snapshot);
   return valid;
 }
+// Goes through every text box, whichever was made first.
+async function checkSpelling() {
+  if (!scene.snapshot().some(object => object.kind === 'text')) { showDialog('Check Spelling', 'Spelling check is completed.', [['OK']]); return; }
+  let speller;
+  showStatus('Opening the dictionary…');
+  try { speller = await loadSpeller(); } catch { showStatus('Could not open the dictionary. Try again.'); return; }
+  showStatus('');
+  if (dialogOpen() || studio.classList.contains('in-slides')) return;
+  selectTray('text');
+  const boxes = scene.snapshot().filter(object => object.kind === 'text').map(object => object.id);
+  let box = 0, at = 0, found = null;
+  const next = () => {
+    for (; box < boxes.length; box++, at = 0) {
+      const object = scene.snapshot().find(item => item.id === boxes[box]);
+      found = object && wordsIn(object.text).find(word => word.start >= at && !speller.correct(word.word));
+      if (!found) continue;
+      at = found.end;
+      return { word: found.word, suggestions: speller.suggest(found.word), above: scene.markLetters(object.id, found.start, found.end) };
+    }
+    return null;
+  };
+  const outcome = await openSpelling({ next, learn: () => speller.learn(found.word),
+    change(letters) {
+      if (letters === found.word) return;
+      scene.replaceLetters(boxes[box], found.start, found.end, letters);
+      at = found.start + letters.length;
+    } });
+  scene.markLetters();
+  if (outcome) showDialog('Check Spelling', 'Spelling check is completed.', [['OK']]);
+}
+
 async function rasterCommand(action) {
   try { const valid = await prepareRaster(); if (valid()) action(); }
   catch (error) { showStatus(`Could not render picture: ${error.message}. Retry the command.`); }
@@ -2182,6 +2214,7 @@ const commands = {
     teach: (word, sound) => pronunciations.teach(word, sound),
   }).then(() => speech.retire('Pronounce')),
   'select-text': () => { scene.selectAllText(); },
+  'check-spelling': checkSpelling,
   spelling: () => preferences.set({ spelling: !preferences.values.spelling }),
   export: () => rasterCommand(() => savePng(`${title.value || 'Kid Pix'}.png`, createComposite())),
   print: async () => {

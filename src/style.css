@@ -490,3 +490,6 @@ input.text-value { padding: 0 3px 0 0; text-align: right; color-scheme: light; }
 @media (any-pointer: coarse) { .frame-control::after { content: ""; position: absolute; inset: -8px 0; } .frame-control.corner::after { inset: -10px; } }
 #tray-arrows { position: absolute; inset: 0; pointer-events: none; }
 #tray-arrows .pack-hit { pointer-events: auto; }
+#sound-recorder { position: absolute; inset: 0; pointer-events: none; }
+#sound-recorder .pack-hit { pointer-events: auto; }
+.recorder-time { position: absolute; left: 522px; top: 695px; width: 148px; height: 27px; display: grid; place-items: center; color: #00e6ff; font-size: 14px; font-weight: 700; }

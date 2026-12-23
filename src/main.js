@@ -22,11 +22,13 @@ import { attachLibraryDrag } from './library-drag.js';
 import { createAutosave, openDocuments } from './autosave.js';
 import { createPronunciations } from './pronunciations.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
-import { askDocument, askFlatten, askLetters, askName, askPronunciation, askSoundName, createHeading, framePanel, framePill } from './native-dialogs.js';
+import { askDocument, askFlatten, askLetters, askName, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel } from './native-dialogs.js';
+import { createMyMedia } from './my-media.js';
+import { createSoundRecorder } from './sound-recorder.js';
 import { createTrayArrows, wrapRow } from './tray-arrows.js';
 import { createSlideRoom, thumbnailOf } from './slide-room.js';
 import { makeId } from './id.js';
-import { readData, recordMedia } from './recording.js';
+import { posterOf, readData, recordMedia } from './recording.js';
 import { editStamp, cancelStampEditor } from './native-stamp-editor.js';
 import { loadCatalog, original, originalCssUrl, rebaseProject } from './library.js';
 import { highlightLibraryItem, libraryCategories, showOriginalLibrary, trayKey } from './library-tray.js';
@@ -75,7 +77,6 @@ let nativeTrays = {};
 let disconnectTraySprites;
 let libraryManifest;
 let importKind = 'image';
-const importedAssets = new Map();
 let paperPage = 0;
 let paperOpen = false;
 let selectedPaper = 12300;
@@ -139,6 +140,7 @@ app.innerHTML = `
         <div id="tray-buttons"></div>
         <div id="library-tray" hidden></div>
         <div id="tray-arrows"></div>
+        <div id="sound-recorder" hidden></div>
         <div id="palette" hidden></div>
         <div id="paper-picker" hidden></div>
       </section>
@@ -160,7 +162,7 @@ app.innerHTML = `
           ])}
           ${menu('Import', [
             ['import-background', 'Background…'], ['import-image', 'Graphic…'], ['import-movie', 'Movie File…'], ['record-video', 'Video Narration…'],
-            ['-'], ['import-sound', 'Sound…'], ['record-sound', 'Record Sound…'],
+            ['-'], ['import-sound', 'Sound…'],
           ], 'paint')}
           ${menu('Paint Zone', [
             ['letters', 'Alphabet Text…'], ['pronounce', 'Say It This Way…'], ['-'],
@@ -420,6 +422,8 @@ scaleStudio();
 
 const documents = openDocuments();
 const savedWork = createDocumentLibrary({ documents });
+const myMedia = createMyMedia({ documents, onError: () => showStatus('This browser has no room left to keep that for next time.', 5000) });
+myMedia.ready.then(() => { if (libKeys.has(state.tray)) showLibrary(); });
 // Which saved picture the canvas came from; Save writes over it.
 let pictureId = null;
 // Changes since the picture was last saved, opened or begun.
@@ -907,7 +911,7 @@ const categoryIdentity = createCategoryIdentity();
 function categoryMotionState() {
   const key = libraryKey(), tab = state.libraryTab;
   const categories = libraryCategories(groups, key, tab);
-  const imported = !tab ? importedAssets.get(key) : null;
+  const imported = !tab ? myMedia.get(key) : null;
   return { active: libKeys.has(state.tray) && key !== 'stamps',
     nativeUi: Boolean(nativeUi && libraryManifest?.trays[trayKey(key, tab)]),
     categoryIndex: state.category, categoryCount: categories.length + (imported?.length ? 1 : 0),
@@ -920,6 +924,33 @@ const nativeCategoryMotion = createNativeCategoryMotion({
 
 const trayArrows = createTrayArrows({ layer: $('#tray-arrows') });
 
+const recorder = createSoundRecorder({
+  layer: $('#sound-recorder'),
+  askName: () => askSoundName(`My Sound ${(myMedia.get('sounds')?.length ?? 0) + 1}`),
+  askKeep: () => openPanel({ heading: 'Sounds', width: 560,
+    message: 'Do you want to save your sound?\n\nIf you do not save it, your changes will be lost.',
+    actions: [['Cancel', null, { cancel: true }], ["Don't Save", 'discard', { cancel: true }], ['Save', 'save', { focus: true }]] }),
+  onChange: () => { if (state.tray === 'media') showLibrary(); },
+  onSave(media) {
+    const item = { ...media, id: makeId(), group: 'sounds', mediaType: 'audio', personal: true, thumbnail: original('ui/packs/recorded-sound.webp') };
+    myMedia.add(item);
+    if (state.tray === 'media' && state.media === 'sounds') showMine(item);
+  },
+  onError: () => showDialog('Cannot Record Sound', 'Kid Pix cannot use a microphone. Make sure your computer has one and that this page is allowed to use it, and then try again.', [['OK']]),
+});
+// These go somewhere the recording tray is not.
+const leavesRecorder = action => /^(tray|library-tab|category-step|import-\w+|slideshow|quit)(:|$)/.test(action) || action === 'edit:paste';
+
+// Opens "My Sounds" and the like at something just added.
+function showMine(item) {
+  const entries = myMedia.get(item.group);
+  state.libraryTab = null;
+  state.category = libraryCategories(groups, item.group, null).length;
+  state.libraryPage = Math.floor(entries.indexOf(item) / (libraryManifest?.trays[item.group]?.slots.length || 6));
+  state.selectedAsset = item;
+  showLibrary();
+}
+
 function libraryKey() {
   if (state.tray === 'stamp') return 'stamps';
   if (state.tray === 'media') return state.media;
@@ -931,7 +962,7 @@ function showLibrary() {
   nativeCategoryMotion.beforeRender();
   const key = libraryKey();
   const categories = [...libraryCategories(groups, key, state.libraryTab)];
-  const added = importedAssets.get(key);
+  const added = myMedia.get(key);
   if (added?.length && !state.libraryTab) categories.push({ name: 'My ' + key[0].toUpperCase() + key.slice(1), items: added });
   const category = categories[state.category] ?? categories[0];
   const items = category?.items ?? [];
@@ -939,7 +970,7 @@ function showLibrary() {
   const count = nativeTray?.slots.length || 6;
   const pages = Math.max(1, Math.ceil(items.length / count));
   state.libraryPage = Math.min(state.libraryPage, pages - 1);
-  const row = items.slice(state.libraryPage * count, state.libraryPage * count + count);
+  const row = recorder.open ? [] : items.slice(state.libraryPage * count, state.libraryPage * count + count);
   library.visibleItems = row;
   library.categories = categories;
   library.pages = pages;
@@ -949,11 +980,11 @@ function showLibrary() {
     setAssetPicked(false);
     if (key === 'stamps') [state.stamp] = row;
   }
-  trayArrows.update({ action: 'lib-page', rows: nativeTray ? pages : 1 });
+  trayArrows.update({ action: 'lib-page', rows: nativeTray && !recorder.open ? pages : 1 });
   if (nativeTray) {
-    showOriginalLibrary(library, libraryManifest, nativeTray, {
+    showOriginalLibrary(library, libraryManifest, recorder.open ? { ...nativeTray, controls: {}, selectedName: null } : nativeTray, {
       categories, key, categoryIndex: state.category, page: state.libraryPage, pages, row,
-      selected: state.selectedAsset, stampSize: state.sizes.stamp, tab: state.libraryTab, status: catalogStatus,
+      selected: state.selectedAsset, stampSize: state.sizes.stamp, tab: state.libraryTab, status: recorder.open ? '' : catalogStatus,
     });
     nativeStampMotion.update(stampMotionState());
     nativeCategoryMotion.update(categoryMotionState());
@@ -1993,22 +2024,10 @@ const commands = {
   }),
   // Its size and place are the original's: small, in the lower left.
   'record-video': () => recordMedia('video', media => applyAsset({ ...media, recorded: true }, { x: 230, y: 369 })),
-  'record-sound': () => recordMedia('audio', async media => {
-    const count = (importedAssets.get('sounds')?.length ?? 0) + 1;
-    const name = await askSoundName(`My Sound ${count}`);
-    if (!name) return;
-    const item = { ...media, name, id: makeId(), personal: true };
-    const entries = importedAssets.get('sounds') ?? [];
-    entries.push(item);
-    importedAssets.set('sounds', entries);
-    if (state.tray === 'media' && state.media === 'sounds') {
-      state.category = groups.sounds?.length ?? 0;
-      state.libraryPage = Math.floor((entries.length - 1) / (libraryManifest?.trays.sounds.slots.length || 6));
-      state.selectedAsset = item;
-      showLibrary();
-    }
-    applyAsset(item);
-  }),
+  'record-sound': () => {
+    soundPreview?.pause();
+    recorder.start();
+  },
   'import-image': () => importFile('image'),
   'import-background': () => importFile('background'),
   'import-sound': () => importFile('sound'),
@@ -2022,15 +2041,15 @@ const commands = {
     stopTracks(picturePlayers);
   },
   'delete-imported': () => {
-    const key = libraryKey();
-    const entries = importedAssets.get(key);
-    if (!entries) return;
-    const index = entries.findIndex(item => item.id === state.selectedAsset?.id);
-    if (index < 0) return;
-    entries.splice(index, 1);
-    state.selectedAsset = null;
-    if (!entries.length) state.category = 0;
-    showLibrary();
+    const item = myMedia.get(libraryKey())?.find(entry => entry.id === state.selectedAsset?.id);
+    if (!item) return;
+    const kind = { sounds: 'sound', movies: 'movie' }[item.group] ?? 'picture';
+    showDialog(`Delete ${kind[0].toUpperCase()}${kind.slice(1)}`, `Are you sure you want to delete the selected ${kind}? This operation cannot be undone.`, [['Cancel'], ['Delete', () => {
+      soundPreview?.pause();
+      state.selectedAsset = null;
+      if (!myMedia.remove(item).length) state.category = 0;
+      showLibrary();
+    }]]);
   },
   letters: async () => {
     const answer = await askLetters(state.letters ?? '');
@@ -2176,8 +2195,10 @@ async function activate(action) {
   retireSticker();
   retireFontChoice();
   if (firehose?.busy) { nativeToolTabMotion?.completeActivation(); nativeCommandMotion?.cancel(); return; }
+  if (recorder.open && leavesRecorder(action) && !await recorder.close()) { nativeToolTabMotion?.completeActivation(); nativeCommandMotion?.cancel(); return; }
   const [id, value] = action.split(':');
   const group = state.tray;
+  if (id === 'recorder') { recorder.press(value); return; }
   if (id === 'flatten') { flattenObjects(value).catch(error => showStatus(`Could not flatten that: ${error.message}`)); return; }
   if (id === 'recent') { saveFirst('opening another one', () => openSaved(value).catch(() => showStatus('Could not open that picture.'))); return; }
   if (id === 'tray') { if (!nativeLibraryMotion?.ownsCue(action) && !nativeToolTabMotion?.ownsCue(action)) playUiSound(libKeys.has(value) && value !== 'stamp' ? 1000 : 1002); stopMicrophone(); selectTray(value); if (value === 'paint' && state.tools.paint === 'sound') enableMicrophone(); nativeToolTabMotion?.completeActivation(); }
@@ -2289,6 +2310,7 @@ app.addEventListener('change', async event => {
   const generation = pictureGeneration;
   const target = event.target;
   if (target.id === 'category' || target.id === 'media-category') {
+    if (recorder.open && !await recorder.close()) { target.value = String(state.category); return; }
     if (target.id === 'media-category') state.media = target.value;
     state.category = target.id === 'category' ? Number(target.value) : 0;
     state.libraryPage = 0;
@@ -2346,19 +2368,12 @@ app.addEventListener('change', async event => {
       const group = `${importKind}s`;
       const item = {
         id: makeId(), name: file.name, group, src, personal: true,
-        thumbnail: importKind === 'background' ? src : null,
+        thumbnail: importKind === 'background' ? src : importKind === 'sound' ? original('ui/packs/imported-sound.webp') : await posterOf(src),
         mediaType: { sound: 'audio', movie: 'video', background: 'image' }[importKind],
       };
-      const entries = importedAssets.get(group) ?? [];
-      entries.push(item);
-      importedAssets.set(group, entries);
+      myMedia.add(item);
       state.selectedAsset = item;
-      if (libKeys.has(state.tray) && libraryKey() === group) {
-        state.libraryTab = null;
-        state.category = libraryCategories(groups, group, null).length;
-        state.libraryPage = Math.floor((entries.length - 1) / (libraryManifest?.trays[group]?.slots.length || 6));
-        showLibrary();
-      }
+      if (libKeys.has(state.tray) && libraryKey() === group) showMine(item);
       await applyAsset(item);
     } catch { showStatus('Could not open that file.'); }
   }

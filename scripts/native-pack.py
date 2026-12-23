@@ -39,6 +39,7 @@ region_rectangles = import_module("button-animation").region_rectangles
 PACKS = {
     "slide-show": ("Picker.MHK", 888, [*range(18, 38), *range(64, 68), 91, 104, *range(128, 132), 133, *range(137, 243)]),
     "tray": ("Tools/Tp.MHK", None, []),
+    "recorder": ("Tools/Tp.MHK", None, []),
     "slide-undo": ("PickerUndo.MHK", None, []),
     "slide-controls": ("SlideShowControls.MHK", 770, []),
     "timer": ("TimerSettings.MHK", 1889, []),
@@ -100,7 +101,7 @@ def timeline(archive, resource):
 
 
 # Only these scripts of an archive that is mostly exported elsewhere.
-SOME = {"tray": {*range(18028, 18034), 18275, 18276}}
+SOME = {"tray": {*range(18028, 18034), 18275, 18276}, "recorder": {18043, *range(18251, 18254), *range(18262, 18274), 18376}}
 
 
 def export_pack(data, name, output):
@@ -304,12 +305,16 @@ def export_strip(data, archive, number, count, size, output):
 
 
 def export_frame(data, output):
-    """Single pictures: the plain dialog frame and button, and the bare paper canister."""
+    """Single pictures: the plain dialog frame and button, the bare paper canister, one's own sounds."""
     bank = ui.mohawk((data / "RFlattenDlg.MHK").read_bytes())[b"tBMH", 8000]
     for name, number in (("panel", 1), ("pill", 14)):
         ui.sprite(bank, number - 1).save(output / f"{name}.webp", lossless=True, method=6, exact=True)
     easel = ui.mohawk((data / "Easel.MHK").read_bytes())[b"tBMH", 1000]
     ui.sprite(easel, 216).save(output / "canister.webp", lossless=True, method=6, exact=True)
+    # What sounds of one's own look like in their tray.
+    own = ui.mohawk((data / "Misc.MHK").read_bytes())
+    for name, number in (("recorded-sound", 31500), ("imported-sound", 31501)):
+        ui.bitmap(own[b"tBMP", number]).save(output / f"{name}.webp", lossless=True, method=6, exact=True)
 
 
 if __name__ == "__main__":

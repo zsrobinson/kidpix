@@ -54,7 +54,7 @@ const commandFor = {
     delete: ['Remove from My Sounds', 'delete-imported'],
     remove: ['Remove Sound', 'remove-sound'],
     import: ['Import Sound', 'import-sound'],
-    record: ['Record Sound', 'record-sound'],
+    record: ['Open Sound Recording tray', 'record-sound'],
   },
   movies: {
     delete: ['Remove from My Movies', 'delete-imported'],

@@ -11,14 +11,15 @@ for (const shortcut of ['Control+x', 'Control+z', 'Delete', 'Control+v']) {
     await page.locator('[data-object-control="path"]').evaluate(button => button.click());
     const canvas = page.locator('#paper-canvas'), box = await canvas.boundingBox();
     await page.evaluate(() => window.addEventListener('pointerdown', event => { window.pathPointer = event.pointerId; }, { capture: true, once: true }));
-    await page.mouse.move(box.x + 100, box.y + 100); await page.mouse.down();
-    await page.mouse.move(box.x + 160, box.y + 120);
+    const taken = await page.locator('.scene-object').boundingBox(), held = { x: taken.x + taken.width / 2, y: taken.y + taken.height / 2 };
+    await page.mouse.move(held.x, held.y); await page.mouse.down();
+    await page.mouse.move(held.x + 60, held.y + 20);
     expect(await canvas.evaluate(node => node.hasPointerCapture(window.pathPointer))).toBe(true);
     await page.keyboard.press(shortcut);
     expect(await canvas.evaluate(node => node.hasPointerCapture(window.pathPointer))).toBe(false);
-    expect(await page.locator('#scene-effects').evaluate(node => node.getContext('2d').getImageData(0, 0, node.width, node.height).data.some(value => value))).toBe(false);
+    if (shortcut === 'Control+v') expect(await page.locator('.scene-object').first().boundingBox()).toEqual(taken);
     await page.mouse.up();
-    await expect(page.locator('.scene-object')).toHaveCount(shortcut === 'Control+v' ? 2 : 0);
+    await expect(page.locator('.scene-object')).toHaveCount({ 'Control+v': 2, Delete: 1 }[shortcut] ?? 0); // Delete only gives up the path
     await page.getByRole('button', { name: 'Save Picture', exact: true }).click();
     const downloaded = page.waitForEvent('download');
     await page.getByRole('dialog').getByRole('button', { name: 'Save to a File', exact: true }).click();

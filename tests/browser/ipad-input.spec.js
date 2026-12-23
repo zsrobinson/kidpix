@@ -167,20 +167,20 @@ for (const termination of ['lostpointercapture', 'blur', 'pagehide', 'hidden']) 
     await page.evaluate(() => document.querySelector('[data-object-control="path"]').click());
     const cleaned = await page.evaluate(termination => {
       const c=document.querySelector('#paper-canvas'); c.setPointerCapture=()=>{};
-      const b=c.getBoundingClientRect();
-      const send=(type,id,x)=>c.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'pen',button:0,buttons:1,clientX:b.x+x,clientY:b.y+100}));
-      send('pointerdown',11,100); send('pointermove',11,150);
-      send('lostpointercapture',22,150); // Foreign loss cannot end path.
-      const stillPath=c.dataset.tool==='none';
-      if (termination==='lostpointercapture') send(termination,11,150);
+      const place=()=>{const {x,y,width,height}=document.querySelector('.scene-object').getBoundingClientRect();return{x,y,width,height};};
+      const taken=place(), carried=()=>place().x-taken.x;
+      const send=(type,id,x)=>c.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,pointerType:'pen',button:0,buttons:1,clientX:taken.x+taken.width/2+x,clientY:taken.y+taken.height/2}));
+      send('pointerdown',11,0); send('pointermove',11,50);
+      send('lostpointercapture',22,50); // Foreign loss cannot end path.
+      const stillPath=c.dataset.tool==='none'&&carried()>20;
+      if (termination==='lostpointercapture') send(termination,11,50);
       else if (termination==='hidden') {
         Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));
         Object.defineProperty(document,'hidden',{configurable:true,value:false});
       } else window.dispatchEvent(new Event(termination));
-      const overlay=document.querySelector('#scene-effects');
-      return {stillPath, tool:c.dataset.tool, overlayEmpty: !overlay.getContext('2d').getImageData(0,0,overlay.width,overlay.height).data.some(v=>v)};
+      return {stillPath, tool:c.dataset.tool, putBack: Math.abs(carried())<1};
     }, termination);
-    expect(cleaned.stillPath).toBe(true); expect(cleaned.overlayEmpty).toBe(true);
+    expect(cleaned.stillPath).toBe(true); expect(cleaned.putBack).toBe(true);
     await page.getByRole('button',{name:'Drawing Tools',exact:true}).click();
     await expect(page.locator('#paper-canvas')).not.toHaveAttribute('data-tool','none');
     const c=page.locator('#paper-canvas'); const before=await c.evaluate(c=>c.toDataURL()); const b=await c.boundingBox();
@@ -266,9 +266,10 @@ for (const termination of ['blur','Escape']) test(`recorded path releases its ac
   await page.getByRole('button',{name:'Stickers',exact:true}).click();
   await page.locator('#library-tray [data-asset]').first().dblclick();
   await page.locator('[data-object-control="path"]').evaluate(button=>button.click());
-  const canvas=page.locator('#paper-canvas'),box=await canvas.boundingBox();
+  const canvas=page.locator('#paper-canvas');
   await page.evaluate(()=>window.addEventListener('pointerdown',event=>{window.recordedPathPointer=event.pointerId;},{capture:true,once:true}));
-  await page.mouse.move(box.x+100,box.y+100);await page.mouse.down();await page.mouse.move(box.x+160,box.y+120);
+  const held=await page.locator('.scene-object').boundingBox();
+  await page.mouse.move(held.x+held.width/2,held.y+held.height/2);await page.mouse.down();await page.mouse.move(held.x+held.width/2+60,held.y+held.height/2+20);
   expect(await canvas.evaluate(canvas=>canvas.hasPointerCapture(window.recordedPathPointer))).toBe(true);
   if (termination==='Escape') await page.keyboard.press('Escape');
   else await page.evaluate(()=>window.dispatchEvent(new Event('blur')));

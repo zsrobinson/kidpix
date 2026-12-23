@@ -20,6 +20,7 @@ const topics = {
   'library-tab:stickers': 181, 'library-tab:flags': 182, 'library-tab:3d': 212, 'library-tab:2d': 213,
   'library-tab:sounds': 217, 'library-tab:movies': 218,
   'import-background': [203, 204], 'remove-background': [204, 205], 'remove-sound': 45, 'record-sound': 46,
+  'recorder:record': 169, 'recorder:stop': 170, 'recorder:play': 171, 'recorder:save': 175, 'recorder:close': 174,
   'import-sound': 176, 'import-movie': 219, 'record-video': 220,
   // Slide Show
   'slide-play': 153, 'slide-save': 156, 'slide-export': 209, 'slide-print': 155, 'slide-help': 157, 'slide-new': 152,

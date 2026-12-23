@@ -33,9 +33,13 @@ export function drawLetter(canvas, character, color) {
 }
 
 export function createLetters({ ready, onReady }) {
-  let made = { color: null, items: [] };
-  ready.then(() => { made = { color: null, items: [] }; onReady(); }, () => {});
+  let made = { color: null, items: [] }, asked = false;
   return color => {
+    // Their font is fetched the first time the letters are shown.
+    if (!asked) {
+      asked = true;
+      ready().then(() => { made = { color: null, items: [] }; onReady(); }, () => { asked = false; });
+    }
     if (made.color !== color) {
       made = { color, items: [...characters].map((name, index) => {
         // Stamped straight from its canvas, so a quick tap never waits on a decode.

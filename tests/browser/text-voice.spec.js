@@ -204,7 +204,7 @@ for (const art of [true, false]) for (const action of ['bold', 'font-size-step:1
   await model(page); await page.goto('/'); await click(page, 'tray:text');
   if (art) await expect(canvas(page)).toBeVisible();
   await page.locator('#paper-canvas').click({ position: { x: 150, y: 140 } });
-  await page.locator('.object-text').fill('First');
+  await page.locator('.object-text').fill('First'); await page.locator('.object-text').selectText();
   await select(page).selectOption('b');
   if (action === 'edit:cut') {
     await click(page, 'tray:grab');

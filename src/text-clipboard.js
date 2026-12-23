@@ -1,7 +1,7 @@
 import { editorText } from './editor-text.js';
 
-// Document-local plaintext only. No OS adapter and no serialized state.
-export function createTextClipboard({ current, replace, epoch = () => 0, publish = () => true }) {
+// Document-local letters and their styles. No OS adapter and no serialized state.
+export function createTextClipboard({ current, replace, runsFor = () => null, epoch = () => 0, publish = () => true }) {
   let payload = null, generation = 0, revision = 0, identity, retained;
   const editors = new WeakMap(); let editorSequence = 0;
   function target() {
@@ -42,14 +42,16 @@ export function createTextClipboard({ current, replace, epoch = () => 0, publish
       if (!['cut', 'copy', 'paste'].includes(action) || !capabilities(token)[action]) return false;
       const [start, end] = span(token);
       if (action === 'copy' || action === 'cut') {
-        const next = Object.freeze({ type: 'text/plain', text: token.text.slice(start, end) });
+        const runs = runsFor(token, start, end);
+        const next = Object.freeze({ type: 'text/plain', text: token.text.slice(start, end), ...runs && { runs } });
         try { if (publish(next) !== true || !valid(token)) return false; } catch { return false; }
         payload = next; generation++;
         if (action === 'copy') return true;
       }
       const inserted = action === 'paste' ? payload.text : '';
       return replace(token, { text: token.text.slice(0,start) + inserted + token.text.slice(end),
-        anchor: start + inserted.length, focus: start + inserted.length });
+        anchor: start + inserted.length, focus: start + inserted.length,
+        edit: { start, end, inserted, runs: inserted ? payload.runs : null } });
     },
   };
 }

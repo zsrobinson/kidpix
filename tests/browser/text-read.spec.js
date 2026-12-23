@@ -174,7 +174,7 @@ test('empty asynchronous catalog, paused synthesis and API absence disable Read 
  await click(page,'speak');await expect(read(page)).toBeDisabled();expect(await page.evaluate(()=>calls)).toEqual([]);
 });
 test('Read adds no history entries between a format change and its undo',async({page})=>{
- await setup(page);await read(page).focus();await click(page,'bold');await read(page).click();await click(page,'undo');
+ await setup(page);await page.locator('.object-text').selectText();await read(page).focus();await click(page,'bold');await read(page).click();await click(page,'undo');
  await expect(page.locator('.object-text')).toHaveCSS('font-weight','400');
  await expect(read(page)).toHaveAttribute('aria-pressed','false');
 });

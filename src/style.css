@@ -69,6 +69,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .scene-object.is-selectable { pointer-events: auto; cursor: var(--cursor-grab, grab); }
 .placing .scene-object.is-selectable { pointer-events: none; }
 .scene-object .object-text { min-height: 100%; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.16; outline: none; }
+.object-text.mixed { line-height: 0; }
+.object-text.mixed [data-run] { line-height: 1.16; }
 .frame-outline, .frame-strip, .frame-path, .frame-control, .object-puff { position: absolute; left: 0; top: 0; }
 .frame-outline { outline: 1px dashed #000; }
 .frame-strip { height: 12px; background: #37b8ff; pointer-events: auto; cursor: var(--cursor-grab, grab); touch-action: none; }

@@ -703,7 +703,7 @@ function syncTool() {
 const libKeys = new Set(['backgrounds', 'stickers', 'toons', 'media', 'stamp', 'letters']);
 // Clicking the page stamps with these instead of picking things up.
 const stamps = group => group === 'stamp' || group === 'letters';
-const letters = createLetters({ ready: ensureFace(resolveBundledFace('KPX Native Vogel')),
+const letters = createLetters({ ready: () => ensureFace(resolveBundledFace('KPX Native Vogel')),
   onReady: () => { if (state.tray === 'letters') showTray(); } });
 let pressType = 'mouse';
 // The libraries leave the Grab Hand on, so what they add can be moved at once.
@@ -725,6 +725,11 @@ const nativeSecondaryMotion = createNativeSecondaryMotion({
 $('#tray-buttons').addEventListener('pointerdown', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (state.tray === 'text' && (['bold', 'italic', 'underline', 'speak'].includes(action) || action?.startsWith('text-clipboard:') || action?.startsWith('align:') || action?.startsWith('font-step:') || action?.startsWith('font-size-step:') || action?.startsWith('voice-step:'))
+    && document.activeElement?.matches('.object-text')) event.preventDefault();
+}, { capture: true });
+// So does the color swatch, whose colors go to the chosen letters.
+app.addEventListener('pointerdown', event => {
+  if (state.tray === 'text' && event.target.closest('#color-button, #palette') && !event.target.closest('input')
     && document.activeElement?.matches('.object-text')) event.preventDefault();
 }, { capture: true });
 const textFallbackActions = new Set([...TEXT_STEPPERS, ...VOICE_STEPPERS].map(stepper => stepper.action)
@@ -795,8 +800,9 @@ $('#objects').addEventListener('fontfailure', event => showStatus(`Font unavaila
 function chooseTextStyle(change) {
   const request = ++fontChoice;
   const defaults = JSON.stringify(textStyle()), tray = state.tray;
-  const style = { ...textStyle(), ...change };
+  const style = { ...change };
   if ('textSize' in change) { style.size = change.textSize; delete style.textSize; }
+  const styles = [{ ...textStyle(), ...style }, ...scene.textStylesWith(style)];
   const token = scene.captureTextStyleTarget(style);
   const focus = document.activeElement;
   const commit = () => {
@@ -808,18 +814,19 @@ function chooseTextStyle(change) {
     showStatus(''); syncTextValues(); updateActionMotion(); syncTool();
     return true;
   };
-  if (['legacy', 'loaded'].includes(bundledFaceStatus(style))) { commit(); return; }
+  const waiting = styles.filter(item => !['legacy', 'loaded'].includes(bundledFaceStatus(item)));
+  if (!waiting.length) { commit(); return; }
   // Keep controls and defaults committed while a separate request is pending.
   const select = $('#font');
   if (select) select.value = state.font;
   showStatus('Loading font…');
-  ensureFace(style).then(() => {
+  Promise.all(waiting.map(item => ensureFace(item))).then(() => {
     if (!commit() && request === fontChoice) showStatus('Font choice cancelled. Choose again to retry.');
   }).catch(error => {
     if (request === fontChoice) { showStatus(`Font unavailable: ${error.message}. Choose again to retry.`); syncTextValues(); }
   });
 }
-function applyTextStyle() { textRange.apply(() => scene.setTextStyle(textStyle())); }
+function applyTextStyle(change) { textRange.apply(() => scene.setTextStyle(change)); }
 function syncTextValues() {
   if (state.tray !== 'text') return;
   for (const { action } of [...TEXT_STEPPERS, ...VOICE_STEPPERS]) {
@@ -1188,6 +1195,7 @@ function chooseColor(color) {
   if (nativeUi || state.tray === 'letters') showTray();
   drawSwatch(color);
   if (!nativeUi) syncTool();
+  if (state.tray === 'text' && scene.selectedKind() === 'text') applyTextStyle({ color });
 }
 
 function openPaper(open) {
@@ -2183,7 +2191,7 @@ const commands = {
   },
   bold: () => chooseTextStyle({ bold: !state.bold }),
   italic: () => chooseTextStyle({ italic: !state.italic }),
-  underline: () => { state.underline = !state.underline; applyTextStyle(); showTray(); },
+  underline: () => { state.underline = !state.underline; applyTextStyle({ underline: state.underline }); showTray(); },
   'pencil-preview': () => {
     const enabled = pencilPreview.toggle();
     $('[data-action="pencil-preview"]').setAttribute('aria-checked', String(enabled));
@@ -2340,11 +2348,11 @@ async function activate(action) {
   } else if (id === 'voice-step') {
     actionMotionState();
     const uri = voiceStep(state.voice, Number(value), voiceCatalog.voices);
-    if (uri !== null) { state.voice = uri; applyTextStyle(); updateActionMotion(); syncTool(); }
+    if (uri !== null) { state.voice = uri; applyTextStyle({ voice: uri }); updateActionMotion(); syncTool(); }
   } else if (id === 'font-step' || id === 'font-size-step') {
     const change = textStep(state, `${id}:${value}`);
     if (change) chooseTextStyle(change);
-  } else if (id === 'align') { state.align = value; applyTextStyle(); showTray(); }
+  } else if (id === 'align') { state.align = value; applyTextStyle({ align: value }); showTray(); }
   else if (id === 'edit') doEdit(value);
   else {
     try { nativeCommandMotion?.beforeActivation(id); commands[id]?.(value); }
@@ -2422,7 +2430,7 @@ app.addEventListener('change', async event => {
       if (size === null) return;
       state.textSize = size; target.value = size;
     }
-    applyTextStyle();
+    applyTextStyle(target.id === 'text-voice' ? { voice: state.voice } : { size: state.textSize });
     syncTextValues();
     syncTool();
   } else if (target.id === 'picture-file') {

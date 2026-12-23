@@ -11,22 +11,32 @@ async function gate(page) {
   await page.route('**/fonts/*.ttf?*', async route => { calls++; await held; await route.continue(); });
   return { release, calls: () => calls };
 }
+const range = page => page.evaluate(() => {
+  // Letters of different styles sit in different nodes; count from the start of the box.
+  const editor = document.activeElement.closest('.object-text'), selection = getSelection();
+  const offset = (node, at) => { const span = document.createRange(); span.setStart(editor, 0); span.setEnd(node, at); return span.toString().length; };
+  return [ offset(selection.anchorNode, selection.anchorOffset), offset(selection.focusNode, selection.focusOffset)];
+});
 for (const offsets of [[2, 8], [8, 2], [5, 5]]) test(`cold arrow retains editor directional range ${offsets}`, async ({ page }) => {
   await start(page); await page.locator('#paper-canvas').click({ position: { x: 160, y: 140 } });
-  await page.locator('.object-text').fill('continued typing'); await page.locator('#font').selectOption('monospace');
+  await page.locator('.object-text').fill('continued typing'); await page.locator('.object-text').selectText(); await page.locator('#font').selectOption('monospace');
   await page.locator('.object-text').evaluate((editor, [a, f]) => { editor.focus(); getSelection().setBaseAndExtent(editor.firstChild, a, editor.firstChild, f); }, offsets);
   const held = await gate(page); await page.locator('[data-action="font-step:1"]').click(); await expect.poll(held.calls).toBe(1);
-  held.release(); await expect(page.locator('.object-text')).toHaveCSS('font-family', /^"?KPX Native Catchup"?$/);
+  held.release(); await expect(page.locator('#font')).toHaveValue('KPX Native Catchup');
+  // Only the chosen letters change; with just a caret, the next ones typed do.
+  const changed = page.locator('.object-text [data-run]').filter({ hasText: offsets[0] === offsets[1] ? 'X' : 'ntinue' });
+  if (offsets[0] !== offsets[1]) await expect(changed).toHaveCSS('font-family', /^"?KPX Native Catchup"?$/);
   await expect(page.locator('.object-text')).toBeFocused();
-  expect(await page.evaluate(() => [getSelection().anchorOffset, getSelection().focusOffset])).toEqual(offsets);
-  await click(page, 'undo'); await expect(page.locator('.object-text')).toBeFocused();
-  expect(await page.evaluate(() => [getSelection().anchorOffset, getSelection().focusOffset])).toEqual(offsets);
-  await click(page, 'redo'); await expect(page.locator('.object-text')).toBeFocused();
-  expect(await page.evaluate(() => [getSelection().anchorOffset, getSelection().focusOffset])).toEqual(offsets);
+  expect(await range(page)).toEqual(offsets);
+  if (offsets[0] !== offsets[1]) for (const action of ['undo', 'redo']) {
+    await click(page, action); await expect(page.locator('.object-text')).toBeFocused();
+    expect(await range(page)).toEqual(offsets);
+  }
   await page.keyboard.type('X'); await expect(page.locator('.object-text')).toContainText('X');
+  if (offsets[0] === offsets[1]) await expect(changed).toHaveText('X');
 });
 test('bounded timeout does not commit and retry is usable', async ({ page }) => {
-  await start(page); await page.locator('#paper-canvas').click({ position: { x: 160, y: 140 } }); await page.locator('.object-text').fill('timeout');
+  await start(page); await page.locator('#paper-canvas').click({ position: { x: 160, y: 140 } }); await page.locator('.object-text').fill('timeout'); await page.locator('.object-text').selectText();
   const held = await gate(page); await page.locator('#font').selectOption('KPX Native Catchup');
   await expect(page.locator('#status')).toContainText('timed out', { timeout: 15000 });
   await expect(page.locator('.object-text')).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');

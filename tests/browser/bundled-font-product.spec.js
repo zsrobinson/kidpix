@@ -4,7 +4,7 @@ const editor = page => page.locator('.object-text').first();
 async function start(page) {
   await page.goto('/'); await click(page, 'tray:text');
   await page.locator('#paper-canvas').click({ position: { x: 150, y: 140 } });
-  await editor(page).fill('Bundled font words');
+  await editor(page).fill('Bundled font words'); await editor(page).selectText();
 }
 async function choose(page, family) { await page.locator('#font').selectOption(`KPX Native ${family}`); }
 async function family(page, name) { await expect(editor(page)).toHaveCSS('font-family', new RegExp(`^"?KPX Native ${name}"?$`)); }
@@ -43,7 +43,7 @@ for (const remaining of ['replaced', 'current', 'another-object']) test(`restore
     await expect(page.locator('.object-text')).toHaveCount(2);
   }
   if (remaining !== 'current') {
-    await editor(page).focus(); await page.locator('#font').selectOption('serif');
+    await editor(page).selectText(); await page.locator('#font').selectOption('serif');
     await expect(editor(page)).toHaveCSS('font-family', 'serif');
   }
   release(); await expect.poll(() => responded).toBe(1);
@@ -75,7 +75,7 @@ test('each restored face reports its own still-referenced failure', async ({ pag
     window.restoreFontErrors = [];
     root.addEventListener('fontfailure', event => window.restoreFontErrors.push(event.detail));
   });
-  await editor(page).focus(); await page.locator('#font').selectOption('serif');
+  await editor(page).selectText(); await page.locator('#font').selectOption('serif');
   await expect(editor(page)).toHaveCSS('font-family', 'serif');
   releases.get('retired')(); await expect.poll(() => responded.has('retired')).toBe(true); await page.waitForTimeout(150);
   expect(await page.evaluate(() => window.restoreFontErrors)).toEqual([]);

@@ -74,10 +74,35 @@ function readout(root, value, rect) {
   root.append(output);
 }
 
+function addCategories(root, tray, { categories, key, categoryIndex }) {
+  const [x, y, width] = tray.category;
+  const select = document.createElement('select');
+  select.id = 'category';
+  select.setAttribute('aria-label', 'Library category');
+  select.style.cssText = place(x + 6, y + (key === 'stamps' ? 13 : 12), width - 6, 30);
+  categories.forEach((category, index) => select.add(new Option(category.localizedName || category.name, index, false, index === categoryIndex)));
+  select.disabled = !categories.length;
+  root.append(select);
+  const validCategory = Number.isInteger(categoryIndex) && categoryIndex >= 0 && categoryIndex < categories.length;
+  if ((key === 'stamps' || validCategory) && categoryIndex > 0) root.append(action('Previous category', 'category-step:-1', tray.previousCategory));
+  if ((key === 'stamps' || validCategory) && categoryIndex + 1 < categories.length) root.append(action('Next category', 'category-step:1', tray.nextCategory));
+}
+
+// The letter to stamp next, springing out of the middle as it is chosen.
+function previewLetter(root, item) {
+  const preview = root.querySelector('.letter-preview');
+  if (!preview || !item) return;
+  const image = document.createElement('img');
+  image.alt = '';
+  image.src = item.src;
+  preview.replaceChildren(image);
+}
+
 export function highlightLibraryItem(root, item) {
   for (const button of root.querySelectorAll('[data-asset]')) {
     button.setAttribute('aria-pressed', String(button.dataset.item === item?.id));
   }
+  previewLetter(root, item);
   const label = root.querySelector('.original-library-name');
   if (label) label.textContent = item?.name || '';
 }
@@ -101,17 +126,14 @@ export function showOriginalLibrary(root, manifest, tray, data) {
     const command = commandFor[key]?.[name];
     if (command) root.append(action(...command, rect));
   }
-  const [x, y, width] = tray.category;
-  const select = document.createElement('select');
-  select.id = 'category';
-  select.setAttribute('aria-label', 'Library category');
-  select.style.cssText = place(x + 6, y + (key === 'stamps' ? 13 : 12), width - 6, 30);
-  categories.forEach((category, index) => select.add(new Option(category.localizedName || category.name, index, false, index === categoryIndex)));
-  select.disabled = !categories.length;
-  root.append(select);
-  const validCategory = Number.isInteger(categoryIndex) && categoryIndex >= 0 && categoryIndex < categories.length;
-  if ((key === 'stamps' || validCategory) && categoryIndex > 0) root.append(action('Previous category', 'category-step:-1', tray.previousCategory));
-  if ((key === 'stamps' || validCategory) && categoryIndex + 1 < categories.length) root.append(action('Next category', 'category-step:1', tray.nextCategory));
+  if (tray.category) addCategories(root, tray, data);
+  if (tray.preview) {
+    const preview = document.createElement('div');
+    preview.className = 'letter-preview';
+    preview.style.cssText = place(...tray.preview);
+    root.append(preview);
+    previewLetter(root, selected);
+  }
   for (const [index, digit] of String(page + 1).padStart(2, '0').slice(-2).split('').entries()) {
     const image = document.createElement('img');
     image.alt = '';
@@ -135,6 +157,8 @@ export function showOriginalLibrary(root, manifest, tray, data) {
     tile.dataset.asset = index;
     tile.dataset.item = item.id;
     tile.draggable = Boolean(item.src);
+    // White letters would vanish on a white tile.
+    tile.classList.toggle('on-gray', item.group === 'letters' && data.color === '#ffffff');
     for (const [name, id] of [['normal', 738], ['hover', 739], ['selected', 740]]) {
       tile.style.setProperty(`--tile-${name}`, originalCssUrl(`ui/trays/icons/option-frame-${id}.png`));
     }

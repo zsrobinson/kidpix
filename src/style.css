@@ -181,6 +181,9 @@ select { min-width: 0; }
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 52 48'%3E%3Cpath d='M12 16Q3 12 6 7Q9 3 16 10L20 12Q22 11 20 5Q24 -3 29 4L30 12Q33 13 36 6Q45 1 46 9L40 17Q41 20 48 17Q55 20 50 26L43 28Q43 33 49 35Q52 42 43 43L34 37Q31 39 33 45Q27 52 24 44L24 38Q20 36 15 44Q6 46 6 39L13 32Q12 29 5 32Q-2 32 0 26L10 23Z'/%3E%3C/svg%3E") center / contain no-repeat;
   filter: drop-shadow(1px 2px 2px #081026);
 }
+#clipboard { position: absolute; left: 15px; top: 608px; width: 113px; height: 160px; z-index: 2; }
+#clipboard img { display: block; }
+#clipboard i { position: absolute; left: 37px; top: 7px; width: 36px; height: 23px; background: var(--paint-color); mask: var(--clipboard-patch); }
 #palette {
   position: absolute;
   z-index: 6;
@@ -355,6 +358,7 @@ select { min-width: 0; }
 .native-sprite { position: absolute; pointer-events: none; }
 #tray-buttons > .native-sprite { pointer-events: none; }
 .hit.native-control:is(:hover, [aria-pressed="true"]) { box-shadow: none; outline: 0; }
+.hit.native-control:disabled { opacity: 1; }
 .hit.native-region { border-radius: 0; }
 .native-draw .tray-hit[aria-pressed="true"] { outline: 0; }
 #color-chip { inset: auto; left: 25px; top: 21px; width: 68px; height: 65px; background: none; mask: none; filter: none; }
@@ -427,6 +431,10 @@ select { min-width: 0; }
 .original-library .original-library-tile:hover { background-image: var(--tile-hover); }
 .original-library .original-library-tile[aria-pressed="true"] { background-image: var(--tile-selected); }
 .original-library .original-library-tile img { position: static; grid-area: 1 / 1; height: 48px; width: 48px; object-fit: scale-down; }
+.letter-preview { position: absolute; display: grid; place-items: center; }
+.letter-preview img { position: static; width: 48px; height: 48px; animation: letter-spring .4s steps(4); }
+@keyframes letter-spring { from { transform: scale(0); } }
+.original-library .on-gray img { background: #969696; }
 .original-library .stamp-size[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #d3ef70; }
 
 #slide-objects { pointer-events: none; }

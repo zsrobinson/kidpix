@@ -25,6 +25,7 @@ import { createDocumentLibrary, keepStorage } from './my-documents.js';
 import { askDocument, askFlatten, askFrame, askLetters, askName, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel } from './native-dialogs.js';
 import { createMyMedia } from './my-media.js';
 import { createSoundRecorder } from './sound-recorder.js';
+import { createClipboard, createLetters, leavesMenu, letterName, letterSize, letterTray, shutToKids } from './small-kids.js';
 import { createTrayArrows, wrapRow } from './tray-arrows.js';
 import { createSlideRoom, thumbnailOf } from './slide-room.js';
 import { makeId } from './id.js';
@@ -57,7 +58,7 @@ const state = {
   tray: 'draw', tools: { draw: 'pencil', paint: 'brush', bucket: 'bucket', mixer: 'mega', grab: 'grab', eraser: 'round' },
   sizes: { draw: 8, paint: 8, mixer: 8, stamp: 8, eraser: 16 },
   drawStyle: 'freehand', selectionStyle: 'freehand', cookie: null, eraserShape: 'round', alt: false, page: 0, effect: 0,
-  color: '#000000', category: 0, libraryPage: 0, media: 'sounds', stamp: null, libraryTab: null, selectedAsset: null,
+  color: '#000000', category: 0, libraryPage: 0, media: 'sounds', stamp: null, letter: 0, libraryTab: null, selectedAsset: null,
   font: 'Arial, Helvetica, sans-serif', textSize: 48, bold: false, italic: false, underline: false, align: 'left', voice: '', playing: false,
   pickColor: false, backdrop: null, sound: null, narration: null,
 };
@@ -142,6 +143,7 @@ app.innerHTML = `
         <div id="library-tray" hidden></div>
         <div id="tray-arrows"></div>
         <div id="sound-recorder" hidden></div>
+        <div id="clipboard" role="group" aria-label="Colors" hidden></div>
         <div id="palette" hidden></div>
         <div id="paper-picker" hidden></div>
       </section>
@@ -176,7 +178,7 @@ app.innerHTML = `
             ['slide-background', 'Change Background Color…'], ['slide-sound', 'Change Background Sound…'], ['slide-effect', 'Change Transition Effects…'], ['slide-advance', 'Page Advance Options…'], ['slide-audio', 'Audio Options…'], ['-'],
             ['slide-load', 'Load Picture…'], ['slide-open', 'Edit Picture'], ['slide-blanks', 'Delete Blank Slides'],
           ], 'slides')}
-          ${menu('Go', [['slideshow', 'Go to Slide Show', 'paint'], ['paint-zone', 'Go to Paint Zone', 'slides']])}
+          ${menu('Go', [['slideshow', 'Go to Slide Show', 'paint'], ['paint-zone', 'Go to Paint Zone', 'slides'], ['-', 'paint'], ['small-kids', 'Turn Small Kids Mode On', 'paint']])}
           ${menu('Help', [['help', 'Extended Help'], ['help-tags', 'Turn Help Tags Off'], ['-'], ['about', 'About Kid Pix 3D']])}
           <button type="button" data-action="menu-close" aria-label="Close menus">Close</button>
         </div>
@@ -456,8 +458,9 @@ function remember(entry) {
 
 function syncHistory() {
   if (!undoStack.length && !redoStack.length) undoFaceRedo = false;
-  for (const control of app.querySelectorAll('[data-action="undo"]')) control.setAttribute('aria-disabled', String(!undoStack.length));
-  for (const control of app.querySelectorAll('[data-action="redo"]')) control.setAttribute('aria-disabled', String(!redoStack.length));
+  const kids = preferences?.values.smallKids;
+  for (const control of app.querySelectorAll('[data-action="undo"]')) control.setAttribute('aria-disabled', String(kids || !undoStack.length));
+  for (const control of app.querySelectorAll('[data-action="redo"]')) control.setAttribute('aria-disabled', String(kids || !redoStack.length));
   app.querySelector('[data-action="undo-face"]').setAttribute('aria-disabled', String(!(undoFaceRedo ? redoStack.length : undoStack.length)));
 }
 
@@ -556,11 +559,17 @@ const paperTextures = ['Smooth', 'Leaf', 'Stones', 'Fern', 'Swirl', 'Mosaic', 'W
 let uiSound;
 let faceAnimation;
 let undoAnimation;
+const clipboard = createClipboard({ layer: $('#clipboard'), onChoose(color) {
+  if (color === state.color) return;
+  playUiAudio(new Audio(original('ui/color-picker-motion/misc-31504.wav')));
+  chooseColor(color);
+} });
 const swatch = new Image();
 swatch.onload = () => drawSwatch(state.color);
 swatch.src = original('ui/swatch-0.png');
 
 function drawSwatch(color) {
+  clipboard.show(color);
   if (!swatch.naturalWidth) return;
   const chip = $('#color-chip');
   const context = chip.getContext('2d');
@@ -656,6 +665,7 @@ function syncTool() {
   });
   if (group === 'mixer') Object.assign(next, { tool: 'mixer', mode: tool, variant: effect });
   if (group === 'stamp') Object.assign(next, { tool: 'stamp', asset: state.stamp?.src, size: state.sizes.stamp * 3 });
+  if (group === 'letters') Object.assign(next, { tool: 'stamp', asset: letters(state.color)[state.letter].canvas, size: letterSize });
   if (group === 'eraser') Object.assign(next, { tool: 'eraser', variant: tool === 'big' ? 'big' : state.eraserShape, mode: effect, size: state.sizes.eraser * 2 });
   if (group === 'eraser' && tool === 'big') firehose?.prepareEffect(effectIndex);
   if (group === 'text') Object.assign(next, { tool: 'text', size: state.textSize });
@@ -689,10 +699,14 @@ function syncTool() {
   canvas.dataset.paintStyle = art;
 }
 
-const libKeys = new Set(['backgrounds', 'stickers', 'toons', 'media', 'stamp']);
+const libKeys = new Set(['backgrounds', 'stickers', 'toons', 'media', 'stamp', 'letters']);
+// Clicking the page stamps with these instead of picking things up.
+const stamps = group => group === 'stamp' || group === 'letters';
+const letters = createLetters({ ready: ensureFace(resolveBundledFace('KPX Native Vogel')),
+  onReady: () => { if (state.tray === 'letters') showTray(); } });
 let pressType = 'mouse';
 // The libraries leave the Grab Hand on, so what they add can be moved at once.
-const holdsObjects = (group, tool) => group === 'grab' ? tool === 'grab' : libKeys.has(group) && group !== 'stamp';
+const holdsObjects = (group, tool) => group === 'grab' ? tool === 'grab' : libKeys.has(group) && !stamps(group);
 const trayArt = $('#tray-art');
 const library = $('#library-tray');
 const nativeToolMotion = createNativeToolMotion({
@@ -913,7 +927,7 @@ function categoryMotionState() {
   const key = libraryKey(), tab = state.libraryTab;
   const categories = libraryCategories(groups, key, tab);
   const imported = !tab ? myMedia.get(key) : null;
-  return { active: libKeys.has(state.tray) && key !== 'stamps',
+  return { active: libKeys.has(state.tray) && !stamps(state.tray),
     nativeUi: Boolean(nativeUi && libraryManifest?.trays[trayKey(key, tab)]),
     categoryIndex: state.category, categoryCount: categories.length + (imported?.length ? 1 : 0),
     identity: categoryIdentity({key,tab,source:groups[key],categories,imported,categoryIndex:state.category}) };
@@ -962,12 +976,13 @@ function showLibrary() {
   nativeStampMotion.beforeRender();
   nativeCategoryMotion.beforeRender();
   const key = libraryKey();
-  const categories = [...libraryCategories(groups, key, state.libraryTab)];
+  const categories = key === 'letters' ? [{ name: 'Letters', items: letters(state.color) }] : [...libraryCategories(groups, key, state.libraryTab)];
+  if (key === 'letters') state.selectedAsset = categories[0].items[state.letter];
   const added = myMedia.get(key);
   if (added?.length && !state.libraryTab) categories.push({ name: 'My ' + key[0].toUpperCase() + key.slice(1), items: added });
   const category = categories[state.category] ?? categories[0];
   const items = category?.items ?? [];
-  const nativeTray = libraryManifest?.trays[trayKey(key, state.libraryTab)];
+  const nativeTray = key === 'letters' ? libraryManifest && letterTray : libraryManifest?.trays[trayKey(key, state.libraryTab)];
   const count = nativeTray?.slots.length || 6;
   const pages = Math.max(1, Math.ceil(items.length / count));
   state.libraryPage = Math.min(state.libraryPage, pages - 1);
@@ -985,8 +1000,9 @@ function showLibrary() {
   if (nativeTray) {
     showOriginalLibrary(library, libraryManifest, recorder.open ? { ...nativeTray, controls: {}, selectedName: null } : nativeTray, {
       categories, key, categoryIndex: state.category, page: state.libraryPage, pages, row,
-      selected: state.selectedAsset, stampSize: state.sizes.stamp, tab: state.libraryTab, status: recorder.open ? '' : catalogStatus,
+      selected: state.selectedAsset, stampSize: state.sizes.stamp, color: state.color, tab: state.libraryTab, status: recorder.open ? '' : catalogStatus,
     });
+    if (preferences.values.smallKids) for (const control of library.querySelectorAll('[data-action]')) control.disabled = shutToKids(control.dataset.action);
     nativeStampMotion.update(stampMotionState());
     nativeCategoryMotion.update(categoryMotionState());
     return;
@@ -1108,7 +1124,7 @@ function showTray() {
     }
   }
   for (const control of app.querySelectorAll('.side')) {
-    control.setAttribute('aria-pressed', String(control.dataset.action === `tray:${state.tray}`));
+    control.setAttribute('aria-pressed', String(control.dataset.action === `tray:${tabOf(state.tray)}`));
   }
   refreshTrayMotion();
 }
@@ -1128,29 +1144,38 @@ function refreshTrayMotion() {
     selected: state.tools[state.tray], eraserShape: state.eraserShape, color: state.color, nativeUi });
   updateActionMotion();
   syncTool();
-  nativeToolTabMotion?.updateSelection(state.tray, { reason: 'liveSelection' });
+  nativeToolTabMotion?.updateSelection(tabOf(state.tray), { reason: 'liveSelection' });
+}
+
+// Small Kids Mode keeps its letters behind the Text Tools button.
+const tabOf = tray => tray === 'letters' ? 'text' : tray;
+
+function sayLetter() {
+  soundEngine().play(original(`ui/packs/names/${letterName(state.letter)}.mp3`));
 }
 
 function selectTray(group) {
+  if (group === 'text' && preferences.values.smallKids) group = 'letters';
   openPaper(false);
   objectPlacement = null;
   state.pickColor = false;
   studioColorPicker?.reset();
   state.tray = group;
   state.category = 0;
-  state.libraryPage = 0;
+  state.libraryPage = group === 'letters' ? Math.floor(state.letter / letterTray.slots.length) : 0;
   state.libraryTab = null;
   state.selectedAsset = group === 'stamp' ? state.stamp : null;
   state.page = 0;
   state.effect = 0;
   state.alt = false;
   showTray();
+  if (group === 'letters') sayLetter();
 }
 
 function chooseColor(color) {
   state.color = color;
   studioColorPicker?.setColor(color);
-  if (nativeUi) showTray();
+  if (nativeUi || state.tray === 'letters') showTray();
   drawSwatch(color);
   if (!nativeUi) syncTool();
 }
@@ -1231,6 +1256,7 @@ function renderPalette() {
 }
 
 function openPalette(open) {
+  if (open && preferences.values.smallKids) return;
   studioColorPicker ??= createStudioColorPicker({ studio, palette: $('#palette'), trigger: $('#color-button'),
     original, getColor: () => state.color, renderControls: renderPalette, fallback: renderPalette,
     select: chooseColor, preview: drawSwatch,
@@ -1334,7 +1360,14 @@ async function applyAsset(item, point) {
     return;
   }
   try {
-    if (item.group === 'stamps') {
+    if (item.group === 'letters') {
+      state.letter = item.index;
+      state.selectedAsset = item;
+      if (point) await paint.placeAsset(item.src, { ...point, width: letterSize, height: letterSize });
+      highlightLibraryItem(library, item);
+      syncTool();
+      if (!point) sayLetter();
+    } else if (item.group === 'stamps') {
       state.stamp = item;
       state.selectedAsset = item;
       if (point) await paint.placeAsset(item.src, { ...point, width: state.sizes.stamp * 3, height: state.sizes.stamp * 3 });
@@ -1402,6 +1435,7 @@ function placeAt(item, event) {
 attachLibraryDrag({
   library, surface, owner: interactionOwner(document), sizeFor: item => item.group === 'stamps'
     ? { width: state.sizes.stamp * 3, height: state.sizes.stamp * 3 }
+    : item.group === 'letters' ? { width: letterSize, height: letterSize }
     : item.group === 'sounds' ? { width: 72, height: 72 } : placedSize(item),
   itemFor: tile => library.visibleItems?.[Number(tile.dataset.asset)],
   onDrop: placeAt,
@@ -1822,7 +1856,7 @@ function helpTopicOf(element) {
   return helpTopic(action, view);
 }
 const dialogOpen = () => Boolean(document.querySelector('dialog[open]'));
-const coachingTrays = { draw: 'Draw', paint: 'Paint', bucket: 'Fill', mixer: 'Mix', stamp: 'Stamp', text: 'Text', grab: 'Grab', eraser: 'Eraser',
+const coachingTrays = { draw: 'Draw', paint: 'Paint', bucket: 'Fill', mixer: 'Mix', stamp: 'Stamp', text: 'Text', letters: 'Text', grab: 'Grab', eraser: 'Eraser',
   backgrounds: 'Backgrounds', stickers: 'Stickers', toons: 'Animations', media: 'Sounds' };
 const help = createNativeHelp({
   studio, topicOf: helpTopicOf, tagsOn: () => preferences.values.helpTags,
@@ -1838,6 +1872,14 @@ function syncPreferences() {
   soundEngine().muted = !preferences.values.toolSounds;
   help.wait();
   $('#menu-items [data-action="help-tags"]').textContent = `Turn Help Tags ${preferences.values.helpTags ? 'Off' : 'On'}`;
+  const kids = preferences.values.smallKids;
+  $('#menu-items [data-action="small-kids"]').textContent = `Turn Small Kids Mode ${kids ? 'Off' : 'On'}`;
+  for (const control of menuItems.querySelectorAll('details [data-action]')) control.disabled = kids && leavesMenu(control.dataset.action);
+  for (const name of ['print', 'slideshow']) $(`#hit-layer [data-action="${name}"]`).disabled = kids;
+  // Easel button 1049 rests on its pressed picture while it is shut.
+  $('#hit-layer [data-action="print"]').style.backgroundImage = kids ? `url("${original('ui/print-2.png')}")` : '';
+  $('#clipboard').hidden = !kids;
+  $('#color-button').hidden = kids;
   scene.spelling = preferences.values.spelling;
   const spelling = $('#menu-items [data-action="spelling"]');
   spelling.setAttribute('role', 'menuitemcheckbox');
@@ -2089,6 +2131,12 @@ const commands = {
   speak: readText,
   help: () => { help.active = !help.active; },
   preferences: async () => { const answer = await askPreferences(preferences.values); if (answer) preferences.set(answer); },
+  'small-kids': () => {
+    preferences.set({ smallKids: !preferences.values.smallKids });
+    if (preferences.values.smallKids) { openPalette(false); state.pickColor = false; }
+    syncHistory();
+    if (tabOf(state.tray) === 'text') selectTray('text'); else showTray();
+  },
   'help-tags': () => preferences.set({ helpTags: !preferences.values.helpTags }),
   about: () => showDialog('KID PIX 3D', `Version ${__APP_VERSION__}. Paint Zone and Slide Show with artwork and libraries from the Mac trial.`, [['OK']]),
   palette: () => openPalette(true),
@@ -2201,6 +2249,7 @@ async function makeSticker() {
 }
 
 async function activate(action) {
+  if (preferences.values.smallKids && shutToKids(action)) return;
   if (slideRoom.open) action = slideActions[action] ?? action;
   if (action.startsWith('navigate:')) {
     const navigation = navigationState();
@@ -2217,7 +2266,7 @@ async function activate(action) {
   if (id === 'recorder') { recorder.press(value); return; }
   if (id === 'flatten') { flattenObjects(value).catch(error => showStatus(`Could not flatten that: ${error.message}`)); return; }
   if (id === 'recent') { saveFirst('opening another one', () => openSaved(value).catch(() => showStatus('Could not open that picture.'))); return; }
-  if (id === 'tray') { if (!nativeLibraryMotion?.ownsCue(action) && !nativeToolTabMotion?.ownsCue(action)) playUiSound(libKeys.has(value) && value !== 'stamp' ? 1000 : 1002); stopMicrophone(); selectTray(value); if (value === 'paint' && state.tools.paint === 'sound') enableMicrophone(); nativeToolTabMotion?.completeActivation(); }
+  if (id === 'tray') { if (!nativeLibraryMotion?.ownsCue(action) && !nativeToolTabMotion?.ownsCue(action)) playUiSound(libKeys.has(value) && !stamps(value) ? 1000 : 1002); stopMicrophone(); selectTray(value); if (value === 'paint' && state.tools.paint === 'sound') enableMicrophone(); nativeToolTabMotion?.completeActivation(); }
   else if (id === 'tool') {
     if (value === 'spray') paint.resetNativeSpray();
     state.tools[group] = value;
@@ -2291,7 +2340,7 @@ app.addEventListener('click', event => {
       state.selectedAsset = item;
       setAssetPicked(true);
       highlightLibraryItem(library, item);
-      if (state.tray === 'stamp' || event.detail === 0) applyAsset(item);
+      if (stamps(state.tray) || event.detail === 0) applyAsset(item);
       else if (!placementHinted && pressType !== 'mouse' && ['stickers', 'toons', 'movies'].includes(item.group)) {
         placementHinted = true;
         showStatus('Drag it onto the page, or tap where you want it.', 3500);
@@ -2320,7 +2369,7 @@ library.addEventListener('dblclick', event => {
   const item = library.visibleItems?.[Number(control?.dataset.asset)];
   if (!item) return;
   if (state.tray === 'stamp') commands['stamp-edit']();
-  else applyAsset(item);
+  else if (state.tray !== 'letters') applyAsset(item);
 });
 app.addEventListener('change', async event => {
   const generation = pictureGeneration;
@@ -2430,7 +2479,7 @@ document.addEventListener('keydown', event => {
   const typing = event.target.matches('input,textarea,select') || event.target.isContentEditable;
   if (typing && !((event.metaKey || event.ctrlKey) && typingShortcuts.has(event.key.toLowerCase()))) return;
   if (slideRoom.keydown(event)) return;
-  if (['Enter', 'Return'].includes(event.key) && libKeys.has(state.tray) && state.tray !== 'stamp' && !event.target.closest('button') && state.selectedAsset) {
+  if (['Enter', 'Return'].includes(event.key) && libKeys.has(state.tray) && !stamps(state.tray) && !event.target.closest('button') && state.selectedAsset) {
     event.preventDefault();
     applyAsset(state.selectedAsset);
     return;
@@ -2441,7 +2490,11 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     scene.nudge(...arrow);
   } else if (event.metaKey || event.ctrlKey) {
-    const command = shortcutFor(event);
+    let command = shortcutFor(event);
+    if (preferences.values.smallKids) {
+      if (['undo', 'redo'].includes(command)) command = 'undo-face';
+      else if (command && !['save', 'new'].includes(command) && leavesMenu(command)) command = null;
+    }
     if (command) {
       event.preventDefault();
       activate(command);

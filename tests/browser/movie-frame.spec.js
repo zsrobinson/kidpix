@@ -17,7 +17,7 @@ test('Video Frames puts the chosen frame round the movie, and the trash can take
   await expect(dialog.getByRole('option')).toHaveCount(5);
   await dialog.getByRole('option', { name: 'Kid Pix TV' }).click();
   await dialog.getByRole('button', { name: 'Add' }).click();
-  await expect.poll(async () => (await movie.boundingBox()).width).toBeGreaterThan(before.width);
+  await expect.poll(async () => (await movie.boundingBox())?.width ?? 0).toBeGreaterThan(before.width);
   await expect(movie).toHaveCount(1);
   await page.locator('#library-tray [data-action="delete-movie"]').click();
   await expect(movie).toHaveCount(0);

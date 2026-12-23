@@ -142,7 +142,8 @@ for (const viewport of [{ width: 1024, height: 768 }, { width: 800, height: 600 
     // coordinates rather than demanding a subpixel native-page position.
     expect(Math.abs(rect.x + rect.width / 2 - 410) * scale).toBeLessThanOrEqual(1);
     expect(Math.abs(rect.y + rect.height / 2 - 270) * scale).toBeLessThanOrEqual(1);
-    await expect(button(page, 'Grab Tools')).toHaveAttribute('aria-pressed', 'true');
+    // The library stays open, with the new picture ready to move.
+    await expect(button(page, 'Stickers')).toHaveAttribute('aria-pressed', 'true');
     await canvas(page).focus();
     await page.keyboard.press('ArrowRight');
     expect((await objectRect(page)).x).toBeCloseTo(rect.x + 1, 4);

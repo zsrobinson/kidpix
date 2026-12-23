@@ -133,7 +133,7 @@ for(const owner of ['Read','Picture'])for(const outcome of ['cancel','commit','f
   platform.engine.pause=()=>{pauseCalls++;speechPaused=true;};platform.engine.resume=()=>{resumeCalls++;speechPaused=false;};
  });
  if(owner==='Read')await read(page).click();else await click(page,'play');
- if(outcome==='commit-failure')await page.evaluate(()=>{const root=document.querySelector('#objects'),replace=root.replaceChildren;root.replaceChildren=function(...args){root.replaceChildren=replace;throw Error('commit failure');};});
+ if(outcome==='commit-failure')await page.evaluate(()=>{const node=document.querySelector('.scene-object');node.remove=()=>{delete node.remove;throw Error('commit failure');};});
  if(outcome==='failure')await page.evaluate(()=>{platform.engine.pause=()=>{pauseCalls++;throw Error('pause failure');};});
  await page.clock.install();await page.clock.pauseAt(new Date(Date.now()+60000));
  await page.locator('#hit-layer [data-action="clear"]').evaluate(b=>b.click());

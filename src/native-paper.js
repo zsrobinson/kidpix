@@ -50,11 +50,30 @@ export function createNativePaperPicker({ manifest, control, layer, staticSprite
   schedule ??= callback => view.setTimeout(() => callback(now()), manifest.tickMs);
   cancel ??= handle => view.clearTimeout(handle);
   const url = path => new URL(original(`ui/${path}`), document.baseURI).href;
-  loadImage ??= async path => {
+  const decode = async path => {
     const image = new view.Image();
     image.src = url(path);
     await image.decode();
     return image;
+  };
+  // The indexed textures print over the bare metal canister; their clear
+  // pixels are its highlight, not holes in it.
+  const printed = new Set(manifest.textureSprites.map(sprite => manifest.sprites[String(sprite)].image));
+  loadImage ??= async path => {
+    if (!printed.has(path)) return decode(path);
+    const [metal, texture] = await Promise.all([decode('packs/canister.webp'), decode(path)]);
+    const result = document.createElement('canvas');
+    result.width = metal.width;
+    result.height = metal.height;
+    const draw = result.getContext('2d');
+    draw.drawImage(metal, 0, 0);
+    // Smooth paper leaves the metal as it is.
+    if (path !== manifest.sprites[String(manifest.textureSprites[0])].image) {
+      draw.globalCompositeOperation = 'multiply';
+      draw.globalAlpha = .8;
+      draw.drawImage(texture, 0, 0);
+    }
+    return result;
   };
   playSound ??= sound => {
     const audio = new view.Audio(url(`easel-${sound.sound}.wav`));

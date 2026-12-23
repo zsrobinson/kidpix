@@ -8,7 +8,7 @@ export function createSpeechCoordinator(engine, Utterance, changed = () => {}) {
     try { engine.cancel(); } catch { /* Token and UI remain retired even if the platform fails. */ } finally { notify(); }
     return true;
   }
-  function submit(owner, payloads) {
+  function submit(owner, payloads, onEnd) {
     if (owner !== 'TextRead') retire();
     if (!engine || !Utterance || !payloads.length) return false;
     if (owner === 'TextRead' && (current || engine.paused || engine.speaking || engine.pending)) return false;
@@ -26,7 +26,7 @@ export function createSpeechCoordinator(engine, Utterance, changed = () => {}) {
         utterance.onstart = () => { if (current === token && token.pending.has(utterance)) { token.state = 'started'; notify(); } };
         const finish = () => {
           if (current !== token || !token.pending.delete(utterance)) return;
-          if (!token.pending.size) { current = null; generation++; notify(); }
+          if (!token.pending.size) { current = null; generation++; notify(); onEnd?.(); }
         };
         utterance.onend = finish; utterance.onerror = finish;
       }

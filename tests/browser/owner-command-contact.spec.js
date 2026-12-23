@@ -19,7 +19,9 @@ for(const held of ['save','stereo'])for(const input of ['pointer','Space'])for(c
  const activates=input==='Space'||!competing||delivered===1;
  const expected=activates?[semantic,held]:[semantic];expect(await page.evaluate(()=>calls)).toEqual(expected);
  if(activates&&held==='save')await page.locator('#dialog-actions').getByRole('button',{name:'Cancel',exact:true}).click();
- await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);expect(await page.evaluate(()=>calls)).toEqual([...expected,'print']);
+ // Under Extended Help a touch first explains the button, then leaves help, and only then presses it.
+ for(let taps=0;taps<(semantic==='help'?3:1)&&(await page.evaluate(()=>calls)).length===expected.length;taps++)await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
+ expect(await page.evaluate(()=>calls)).toEqual([...expected,'print']);
  }finally{release();await page.keyboard.up(' ');await page.mouse.up();}
 });
 for(const held of ['save','stereo'])for(const input of ['pointer','Space'])for(const semantic of ['same','new'])test(`pending ${held} ${input} retires on ${semantic==='same'?'own semantic activation':'canonical New modal'}`,async({page})=>{
@@ -28,6 +30,7 @@ for(const held of ['save','stereo'])for(const input of ['pointer','Space'])for(c
  await page.addInitScript(()=>{window.calls=[];window.print=()=>{};document.addEventListener('click',e=>{const action=e.target.closest('#hit-layer [data-action]')?.dataset.action;if(action)calls.push(action);});});
  try{
   await page.goto('/',{waitUntil:'domcontentloaded'});await expect(page.locator('[data-native-command-motion="help"]')).toBeVisible();
+  await page.locator('#picture-title').fill('Changed');
   if(input==='Space'){await b(page,held).focus();await page.keyboard.down(' ');}else{await b(page,held).hover();await page.mouse.down();}
   const action=semantic==='same'?held:'new';await b(page,action).evaluate(b=>b.click());
   if(input==='Space')await page.keyboard.up(' ');else await page.mouse.up();

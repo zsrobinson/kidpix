@@ -43,9 +43,9 @@ test('shipped navigation preserves the actual saved picture and PNG across Open'
   await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();
   return readFile(await (await pending).path());
  }
- const before=await download('Save Picture'),beforePNG=PNG.sync.read(await download('Export PNG'));
+ const before=await download('Save to a File'),beforePNG=PNG.sync.read(await download('Export PNG'));
  await control(page,1).click();expect(await selected(page)).toBe('First');
- const saved=await download('Save Picture'),afterPNG=PNG.sync.read(await download('Export PNG'));
+ const saved=await download('Save to a File'),afterPNG=PNG.sync.read(await download('Export PNG'));
  expect(JSON.parse(saved)).toEqual(JSON.parse(before));
  expect([afterPNG.width,afterPNG.height]).toEqual([720,542]);
  expect(afterPNG.data.equals(beforePNG.data)).toBe(true);
@@ -55,7 +55,7 @@ test('shipped navigation preserves the actual saved picture and PNG across Open'
  await expect(control(page,1)).toBeDisabled();
  await page.locator('#objects .scene-object').first().click({position:{x:4,y:4}});
  await control(page,-1).click();expect(await selected(page)).toBe('Second');
- expect(JSON.parse(await download('Save Picture'))).toEqual(JSON.parse(saved));
+ expect(JSON.parse(await download('Save to a File'))).toEqual(JSON.parse(saved));
  const openedPNG=PNG.sync.read(await download('Export PNG'));
  expect(openedPNG.data.equals(beforePNG.data)).toBe(true);
 });

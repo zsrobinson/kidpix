@@ -29,7 +29,7 @@ test('bounded timeout does not commit and retry is usable', async ({ page }) => 
   await start(page); await page.locator('#paper-canvas').click({ position: { x: 160, y: 140 } }); await page.locator('.object-text').fill('timeout');
   const held = await gate(page); await page.locator('#font').selectOption('KPX Native Catchup');
   await expect(page.locator('#status')).toContainText('timed out', { timeout: 15000 });
-  await expect(page.locator('.object-text')).toHaveCSS('font-family', 'Chalkboard, sans-serif');
+  await expect(page.locator('.object-text')).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');
   held.release(); await page.locator('#font').selectOption('KPX Native Catchup');
   await expect(page.locator('.object-text')).toHaveCSS('font-family', /^"?KPX Native Catchup"?$/);
 });
@@ -56,10 +56,10 @@ test('slide advance preflights only its frozen picture and stop retires pending 
   await start(page); const held = await gate(page);
   await open(page, { version: 1, format: 'kidpix-web-slides', slides: [{ preview: '', picture: picture() }] });
   await click(page, 'slide-play'); await expect.poll(held.calls).toBe(1);
-  expect(await page.locator('#slide-objects .object-text').count()).toBe(0);
+  expect(await page.locator('#playback .object-text').count()).toBe(0);
   await click(page, 'stop-slides'); held.release(); await page.waitForTimeout(200);
-  await expect(page.locator('#playback')).toBeHidden(); expect(await page.locator('#slide-objects .object-text').count()).toBe(0);
-  await click(page, 'slide-play'); await expect(page.locator('#slide-objects .object-text')).toHaveText('Font output');
+  await expect(page.locator('#playback')).toBeHidden(); expect(await page.locator('#playback .object-text').count()).toBe(0);
+  await click(page, 'slide-play'); await expect(page.locator('#playback .object-text')).toHaveText('Font output');
 });
 test('stereo later image wait cannot mix documents', async ({ page }) => {
   await start(page);
@@ -103,7 +103,7 @@ test('@module scene tokens reject forged/reentrant owners and freeze intended pa
 test('default-only cold request commits before first text box and stale tray request is discarded', async ({ page }) => {
   await start(page); const held = await gate(page); await page.locator('#font').selectOption('KPX Native Catchup'); await expect.poll(held.calls).toBe(1);
   await click(page, 'tray:draw'); held.release(); await click(page, 'tray:text');
-  await expect(page.locator('#font')).toHaveValue('Chalkboard, sans-serif');
+  await expect(page.locator('#font')).toHaveValue('Arial, Helvetica, sans-serif');
   await page.locator('#font').selectOption('KPX Native Catchup'); await expect(page.locator('#font')).toHaveValue('KPX Native Catchup');
   await page.locator('#paper-canvas').click({ position: { x: 160, y: 140 } });
   await expect(page.locator('.object-text')).toHaveCSS('font-family', /^"?KPX Native Catchup"?$/);
@@ -112,9 +112,9 @@ test('slide font failure stops before restoring fallback text and playback retri
   await start(page); await page.route('**/fonts/*.ttf?*', route => route.fulfill({ status: 503, body: 'unavailable' }));
   await open(page, { version: 1, format: 'kidpix-web-slides', slides: [{ preview: '', picture: picture() }] });
   await click(page, 'slide-play'); await expect(page.locator('#status')).toContainText('Slide font unavailable');
-  await expect(page.locator('#playback')).toBeHidden(); expect(await page.locator('#slide-objects .object-text').count()).toBe(0);
+  await expect(page.locator('#playback')).toBeHidden(); expect(await page.locator('#playback .object-text').count()).toBe(0);
   await page.unroute('**/fonts/*.ttf?*'); await click(page, 'slide-play');
-  await expect(page.locator('#slide-objects .object-text')).toHaveText('Font output');
+  await expect(page.locator('#playback .object-text')).toHaveText('Font output');
 });
 test('Firehose declines pending fonts before baking a fallback composite', async ({ page }) => {
   await start(page); const held = await gate(page); await open(page, picture());

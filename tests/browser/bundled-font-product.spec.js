@@ -86,7 +86,7 @@ test('each restored face reports its own still-referenced failure', async ({ pag
 test('cold/warm catalog, Schoolhouse actual styles, synthesis, focused select and exact save', async ({ page }) => {
   const urls = []; page.on('request', request => { if (request.url().includes('/fonts/')) urls.push(request.url()); });
   await start(page); expect(urls).toEqual([]);
-  expect(await page.locator('#font option').count()).toBe(29);
+  expect(await page.locator('#font option').count()).toBe(30);
   await page.locator('#font').focus(); await choose(page, 'Schoolhouse'); await family(page, 'Schoolhouse');
   await expect(page.locator('#font')).toBeFocused();
   await click(page, 'bold'); await expect(editor(page)).toHaveCSS('font-weight', '700');
@@ -102,15 +102,15 @@ test('cold/warm catalog, Schoolhouse actual styles, synthesis, focused select an
   const downloadPromise = page.waitForEvent('download'); await click(page, 'export'); const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/\.png$/);
   await click(page, 'save');
-  const saved = page.waitForEvent('download'); await page.getByRole('button', { name: 'Save Picture', exact: true }).last().click();
+  const saved = page.waitForEvent('download'); await page.getByRole('button', { name: 'Save to a File', exact: true }).last().click();
   const file = await saved; const stream = await file.createReadStream(); const chunks = []; for await (const chunk of stream) chunks.push(chunk);
   expect(JSON.parse(Buffer.concat(chunks)).objects[0].font).toBe('KPX Native Schoolhouse');
 });
 test('pending choice has no history, retry succeeds and one undo removes only choice', async ({ page }) => {
   await start(page); const held = await gate(page); await choose(page, 'Schoolhouse');
-  await expect.poll(held.calls).toBe(1); await expect(editor(page)).toHaveCSS('font-family', 'Chalkboard, sans-serif');
+  await expect.poll(held.calls).toBe(1); await expect(editor(page)).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');
   held.release(); await family(page, 'Schoolhouse'); await click(page, 'undo');
-  await expect(editor(page)).toHaveCSS('font-family', 'Chalkboard, sans-serif'); await expect(editor(page)).toHaveText('Bundled font words');
+  await expect(editor(page)).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif'); await expect(editor(page)).toHaveText('Bundled font words');
   await click(page, 'redo'); await family(page, 'Schoolhouse');
 });
 for (const cancel of ['typing', 'style', 'undo', 'escape', 'tray', 'blur', 'newer', 'ABA', 'open', 'new', 'redo', 'delete', 'hidden', 'playback']) test(`pending choice retired by ${cancel}`, async ({ page }) => {
@@ -137,7 +137,7 @@ for (const cancel of ['typing', 'style', 'undo', 'escape', 'tray', 'blur', 'newe
   if (cancel === 'hidden') await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); });
   if (cancel === 'playback') await click(page, 'play');
   if (cancel === 'open') await open(page, 'serif');
-  if (cancel === 'new') { await click(page, 'new'); await page.getByRole('button', { name: 'New Picture', exact: true }).click(); }
+  if (cancel === 'new') { await click(page, 'new'); await page.getByRole('button', { name: "Don't Save", exact: true }).click(); }
   held.release(); await page.waitForTimeout(200);
   if (await editor(page).count()) await expect(editor(page)).not.toHaveCSS('font-family', /^"?KPX Native Catchup"?$/);
 });
@@ -151,7 +151,7 @@ for (const fault of ['http', 'hash', 'malformed']) test(`failed ${fault} choice 
     await route.fulfill({ response, body: fault === 'malformed' ? Buffer.from('bad') : bytes });
   });
   await choose(page, 'Catchup'); await expect(page.locator('#status')).toContainText('unavailable');
-  await expect(editor(page)).toHaveCSS('font-family', 'Chalkboard, sans-serif');
+  await expect(editor(page)).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');
   await choose(page, 'Catchup'); await family(page, 'Catchup'); expect(calls).toBe(2);
 });
 for (const command of ['export', 'print', 'flipbook']) test(`${command} cannot output pending restored fonts after paint mutation`, async ({ page }) => {

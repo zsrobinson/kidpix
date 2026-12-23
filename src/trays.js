@@ -98,7 +98,9 @@ export function trayState(state) {
     });
   };
   if (specs[group]) add('tool', controlsFor(specs[group], 67, 513, 74, 200), tool);
-  if (['draw', 'paint', 'mixer', 'stamp', 'eraser'].includes(group)) {
+  // Size and shape belong to the Mini Eraser; the Big Eraser leaves them dark.
+  const bigEraser = group === 'eraser' && tool === 'big';
+  if (['draw', 'paint', 'mixer', 'stamp', 'eraser'].includes(group) && !bigEraser) {
     add('size', sizes.map(([value, label], i) => [value, label, 637, 81 + i * 54, 63, 47]), state.sizes[group]);
   }
   if (group === 'draw') add('style', drawStyles, state.drawStyle);
@@ -113,9 +115,8 @@ export function trayState(state) {
     const styles = rows[page];
     const start = group === 'paint' || group === 'eraser' ? 887 : group === 'mixer' ? 758 : 628;
     add('effect', controlsFor(styles.map((style, i) => [i, style === 'solid' ? 'Solid Color' : style]), start, 1511, 101, 118), state.effect);
-    add('page', [[-1, 'Previous row', 1517, 70, 92, 61], [1, 'Next row', 1517, 188, 92, 62]]);
   }
-  if (group === 'eraser') add('eraser-shape', [['round', 'Round eraser', 753, 81, 60, 80], ['square', 'Square eraser', 813, 81, 60, 80]], state.eraserShape);
+  if (group === 'eraser' && !bigEraser) add('eraser-shape', [['round', 'Round eraser', 753, 81, 60, 80], ['square', 'Square eraser', 813, 81, 60, 80]], state.eraserShape);
   if (group === 'grab') {
     add('edit', controlsFor([['cut', 'Cut'], ['copy', 'Copy'], ['paste', 'Paste']], 612, 793, 78, 152));
     if (tool === 'grab') add('edit', controlsFor([['front', 'Bring to Front'], ['forward', 'Bring Forward'], ['backward', 'Send Backward'], ['back', 'Send to Back']], 878, 1510, 77, 160));

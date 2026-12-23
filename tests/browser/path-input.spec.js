@@ -21,7 +21,7 @@ for (const shortcut of ['Control+x', 'Control+z', 'Delete', 'Control+v']) {
     await expect(page.locator('.scene-object')).toHaveCount(shortcut === 'Control+v' ? 2 : 0);
     await page.getByRole('button', { name: 'Save Picture', exact: true }).click();
     const downloaded = page.waitForEvent('download');
-    await page.getByRole('dialog').getByRole('button', { name: 'Save Picture', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Save to a File', exact: true }).click();
     const download = await downloaded, picture = JSON.parse(await readFile(await download.path(), 'utf8'));
     expect(picture.objects.every(object => !object.path && !object.pathDuration)).toBe(true);
     await page.getByRole('button', { name: 'Drawing Tools', exact: true }).click();

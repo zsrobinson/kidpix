@@ -1,4 +1,5 @@
 import { interactionOwner } from './interaction-owner.js';
+import { toolSoundsOff } from './ui-audio.js';
 import { createNativeBigEraser } from './native-big-eraser.js';
 import { createFirehoseHose } from './firehose-hose.js';
 
@@ -78,6 +79,7 @@ export function createFirehoseOperation({ surface, canvas, original, settle, beg
           context: run.overlay.getContext('2d'), rect: [0, 0, canvas.width, canvas.height],
           playSound(cue) {
             const audio = new Audio(original(`ui/big-eraser/${cue.image}`));
+            audio.muted = toolSoundsOff();
             audio.play().catch(() => {});
             return audio;
           },

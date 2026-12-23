@@ -2,6 +2,14 @@
 
 The current public build identifies its version, source revision and build time at [version.json](https://kidpix.zsrobinson.com/version.json). About also displays the version. Release validation includes the built-app browser suite and a repeat against the public site.
 
+## 0.32.0
+
+- Rebuild the Slide Show from its own control archive: numbered slots that may stay empty, dragging with an insertion line, the two-step trash, saved shows as suitcases, page advance, sounds and background color for each slide, and the 30 original transitions. Shows play full-window, loop or wait for a click, and print in the five original layouts.
+- Save pictures and shows inside the browser with the original's Save and Open dialogs. New, Open, Quit and the Idea Machine ask first, and only when something would be lost.
+- Bring back Extended Help and help tags with the original balloons, wording and recorded voice, and add Kid Pix Preferences.
+- Run the menus across the top as the original does, with its menu names, order and shortcuts. Narrow windows keep the folding list.
+- Draw dialogs, tray arrows and the paper canister with the original art. Dark sizes and shapes for the Big Eraser, wrapping rows in every tray, and Arial 48 for new text also follow the original.
+
 ## 0.31.0
 
 - Bring back the vacuum's large hose, which sprays across the page while it washes. Its position comes from matching the tank in its artwork to the resting tank; see [the measurements](audits/firehose-hose.md).

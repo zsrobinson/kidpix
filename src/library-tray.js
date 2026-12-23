@@ -87,7 +87,7 @@ export function highlightLibraryItem(root, item) {
 }
 
 export function showOriginalLibrary(root, manifest, tray, data) {
-  const { categories, key, categoryIndex, page, pages, selected, stampSize, row, tab, status } = data;
+  const { categories, key, categoryIndex, page, selected, stampSize, row, tab, status } = data;
   root.replaceChildren();
   root.classList.add('original-library');
   const artwork = document.createElement('img');
@@ -116,8 +116,6 @@ export function showOriginalLibrary(root, manifest, tray, data) {
   const validCategory = Number.isInteger(categoryIndex) && categoryIndex >= 0 && categoryIndex < categories.length;
   if ((key === 'stamps' || validCategory) && categoryIndex > 0) root.append(action('Previous category', 'category-step:-1', tray.previousCategory));
   if ((key === 'stamps' || validCategory) && categoryIndex + 1 < categories.length) root.append(action('Next category', 'category-step:1', tray.nextCategory));
-  if (page > 0) root.append(action('Previous library row', 'lib-page:-1', tray.previousPage));
-  if (page + 1 < pages) root.append(action('Next library row', 'lib-page:1', tray.nextPage));
   for (const [index, digit] of String(page + 1).padStart(2, '0').slice(-2).split('').entries()) {
     const image = document.createElement('img');
     image.alt = '';

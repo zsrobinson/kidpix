@@ -73,11 +73,11 @@ for(const reason of ['Escape','blur','pagehide','hidden','pointercancel','disabl
  await page.evaluate(()=>{document.querySelector('[data-action="stereo"]').disabled=false;document.querySelector('dialog').close();Object.defineProperty(document,'hidden',{configurable:true,value:false});});
  await b.evaluate(b=>b.click());expect(await page.evaluate(()=>activations)).toEqual(['stereo']);
 });
-for(const choice of ['Cancel','Save Picture','Export PNG'])test(`Save dialog ${choice} preserves canonical immediate action`,async({page})=>{
+for(const choice of ['Cancel','Save to a File','Export PNG'])test(`Save dialog ${choice} preserves canonical immediate action`,async({page})=>{
  await button(page,'save').click();await expect(page.locator('dialog')).toBeVisible();
  expect(await page.evaluate(()=>activations)).toEqual(['save']);
  if(choice==='Cancel'){await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();await expect(page.locator('dialog')).not.toBeVisible();}
- else{const download=page.waitForEvent('download');await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();expect((await download).suggestedFilename()).toMatch(choice==='Save Picture'?/\.kidpix-web$/:/\.png$/);}
+ else{const download=page.waitForEvent('download');await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();expect((await download).suggestedFilename()).toMatch(choice==='Save to a File'?/\.kidpix-web$/:/\.png$/);}
  await expect(actor(page,'save')).toHaveAttribute('data-state','0');
 });
 test('Export rejects missing right background without opening Save or downloading PNG',async({page})=>{

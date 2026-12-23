@@ -75,7 +75,7 @@ for(const fallback of [false,true]) for(const input of ['pointer','Space']) for(
   let saved;
   if(change==='document') {
     const download=page.waitForEvent('download');await click(page,'save');
-    await page.locator('#dialog-actions').getByRole('button',{name:'Save Picture',exact:true}).click();
+    await page.locator('#dialog-actions').getByRole('button',{name:'Save to a File',exact:true}).click();
     saved=readFileSync(await (await download).path());
   }
   await range(page,1,4);await control(page,'copy').click();
@@ -238,11 +238,11 @@ test('document clipboard survives tray/box switching and clears on New and Open;
   await start(page);await box(page);await range(page,1,4);await control(page,'copy').click();
   await click(page,'tray:grab');await click(page,'tray:text');await range(page,0,0);
   await control(page,'paste').click();await expect(page.locator('.object-text')).toHaveText('bcdabcdef');
-  const download=page.waitForEvent('download');await click(page,'save');await page.locator('#dialog-actions').getByRole('button',{name:'Save Picture',exact:true}).click();
+  const download=page.waitForEvent('download');await click(page,'save');await page.locator('#dialog-actions').getByRole('button',{name:'Save to a File',exact:true}).click();
   const saved=readFileSync(await (await download).path());expect(saved.toString()).not.toContain('textClipboard');
   await page.locator('#picture-file').setInputFiles({name:'saved.kidpix-web',mimeType:'application/json',buffer:saved});
   await range(page,0,0);await expect(control(page,'paste')).toBeDisabled();
-  await range(page,1,3);await control(page,'copy').click();await click(page,'new');await page.locator('#dialog-actions').getByRole('button',{name:'New Picture',exact:true}).click();
+  await range(page,1,3);await control(page,'copy').click();await click(page,'new');await page.locator('#dialog-actions').getByRole('button',{name:"Don't Save",exact:true}).click();
   await click(page,'tray:text');await box(page,'Fresh');await range(page,0,0);await expect(control(page,'paste')).toBeDisabled();
 });
 test('Read retires on range mutation, Undo never restarts it, and Copy has no speech side effect',async({page})=>{
@@ -337,7 +337,7 @@ test('Clear retains previously copied text while New resets the document clipboa
   await click(page,'undo'); await expect(page.locator('.object-text')).toHaveText('After');
   await range(page,5,5); await expect(control(page,'paste')).toBeEnabled();
   await click(page,'redo'); await expect(page.locator('.object-text')).toHaveText('AfterKeep');
-  await click(page,'new'); await page.locator('#dialog-actions').getByRole('button',{name:'New Picture',exact:true}).click();
+  await click(page,'new'); await page.locator('#dialog-actions').getByRole('button',{name:"Don't Save",exact:true}).click();
   await click(page,'tray:text');
   await box(page,'New'); await range(page,3,3);
   await expect(control(page,'paste')).toBeDisabled();

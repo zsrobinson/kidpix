@@ -1,0 +1,71 @@
+.pack-actor, .pack-hit { position: absolute; }
+.pack-actor { pointer-events: none; }
+.pack-hit { margin: 0; padding: 0; border: 0; background: none; touch-action: manipulation; }
+.pack-hit:focus-visible, .pack-option:focus-visible, .pack-swatch:focus-visible { outline: 2px solid #fff; outline-offset: 1px; border-radius: 8px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.pack-dialog {
+  position: fixed; inset: 0; margin: auto; padding: 0; border: 0; overflow: visible;
+  max-width: none; max-height: none; background: none; color: #1c3263;
+  font: 700 13px/1.35 Helvetica, Arial, sans-serif;
+  scale: var(--studio-scale, 1);
+  -webkit-user-select: none; user-select: none;
+}
+.pack-dialog:focus { outline: 0; }
+.pack-dialog::backdrop { background: none; }
+.pack-stage { position: absolute; left: 0; top: 0; width: 1024px; height: 768px; pointer-events: none; }
+.pack-stage :is(button, input, .pack-list, .pack-panel) { pointer-events: auto; }
+.pack-input { position: absolute; padding: 0 6px; border: 0; background: none; color: #111; font: 16px Helvetica, Arial, sans-serif; text-align: center; -webkit-user-select: text; user-select: text; }
+.pack-input:focus { outline: 0; }
+.pack-name-field { text-align: left; }
+.pack-text { position: absolute; }
+.pack-name { display: grid; place-items: center; color: #1e3a70; font: 14px 'Lucida Grande', 'Lucida Sans Unicode', Verdana, sans-serif; }
+.pack-list { position: absolute; }
+.pack-option { position: absolute; padding: 0; border: 0; background: none; touch-action: manipulation; }
+.pack-option canvas { display: block; width: 100%; height: 100%; }
+.pack-option:hover { outline: 2px solid #00e23c; outline-offset: 0; }
+.pack-option[aria-selected="true"] { outline: 2px solid #f0002c; outline-offset: 0; }
+.pack-swatch { position: absolute; padding: 0; border: 0; background: none; }
+.pack-hit[aria-disabled="true"] { cursor: default; }
+
+.pack-heading { position: absolute; margin: 0; text-align: center; color: #fff; font: 800 17px/17px 'Lithos Pro', 'Arial Black', Arial, sans-serif; text-transform: uppercase; }
+.pack-heading canvas { display: block; margin: 0 auto; }
+.pack-panel, .kid-panel { box-sizing: border-box; border: solid transparent; border-width: 100px 110px; border-image: var(--panel-art) 100 110 fill / 100px 110px stretch; color: #fff; text-align: center; }
+.pack-panel { position: absolute; inset: 0; width: 100%; height: 100%; display: flex; flex-direction: column; }
+/* The art's corners are far wider than its rim, so words start inside them. */
+.pack-panel > * { margin-inline: -44px; }
+.pack-panel > :first-child { margin-top: -42px; }
+.pack-panel > .pack-actions { margin-bottom: -44px; }
+.pack-stage:has(> .pack-panel) { width: 100%; height: 100%; }
+.pack-panel .pack-heading { position: static; flex: none; margin-bottom: 12px; }
+.pack-panel p { margin-block: 0 8px; font-size: 14px; }
+.pack-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 12px; margin-top: auto; padding-top: 8px; flex: none; }
+.pack-pill { box-sizing: border-box; min-width: 108px; height: 44px; margin: 0; padding: 0; border: solid transparent; border-width: 0 24px; border-image: var(--pill-art) 0 24 fill / 0 24px stretch; background: none; color: #55b9ff; font: 700 15px Helvetica, Arial, sans-serif; text-shadow: 0 0 6px #1f8dff; white-space: nowrap; touch-action: manipulation; }
+.pack-pill.cancel { color: #ff7d86; text-shadow: 0 0 6px #ff2a3c; }
+.pack-pill:hover { color: #fff; }
+.pack-pill:active { color: #1f7fd6; text-shadow: none; }
+.pack-pill.cancel:active { color: #d7545d; }
+.pack-pill:disabled { color: #56708a; text-shadow: none; }
+.pack-pill:focus-visible { outline: 2px solid #fff; outline-offset: -3px; border-radius: 22px; }
+
+.name-list { flex: 1; min-height: 0; overflow-y: auto; background: #9ab5e5; border: 1px solid #6785bb; border-radius: 9px; padding: 6px; display: grid; align-content: start; gap: 1px; }
+.name-row { padding: 6px 12px; border: 0; border-radius: 5px; background: none; color: #1c3263; font: 700 13px Helvetica, Arial, sans-serif; text-align: left; }
+.name-row:hover { background: #ffe08a; }
+.name-row[aria-selected="true"] { background: #9ddb5a; }
+.document-list { flex: 1; min-height: 0; padding: 10px; box-sizing: border-box; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, 118px); justify-content: center; align-content: start; gap: 10px; background: #9ab5e5; border: 1px solid #6785bb; border-radius: 9px; -webkit-overflow-scrolling: touch; }
+.document-list:empty::after { content: attr(data-empty); grid-column: 1 / -1; padding: 40px 0; color: #1c3263; }
+.document-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px; border: 0; border-radius: 7px; background: #c5d6f4; color: #1c3263; font: 700 11px/1.2 Helvetica, Arial, sans-serif; touch-action: manipulation; }
+.document-tile img { width: 108px; height: 81px; object-fit: contain; background: #fff; }
+.document-tile span { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.document-tile:hover { background: #ffe08a; }
+.document-tile[aria-selected="true"] { background: #9ddb5a; }
+
+.preferences { color-scheme: light; flex: 1; min-height: 0; display: flex; flex-direction: column; color: #1c3263; font: 14px Helvetica, Arial, sans-serif; text-align: left; }
+.preference-tabs { display: flex; gap: 4px; padding-inline: 12px; }
+.preference-tabs button { padding: 7px 18px; border: 1px solid #6785bb; border-bottom: 0; border-radius: 9px 9px 0 0; background: #6f8dc6; color: #fff; font: 700 14px Helvetica, Arial, sans-serif; }
+.preference-tabs button[aria-selected="true"] { background: #9ab5e5; color: #1c3263; }
+.preference-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 20px; background: #9ab5e5; border: 1px solid #6785bb; border-radius: 9px; }
+.preference-pane label { display: flex; align-items: center; gap: 9px; min-height: 34px; }
+.preference-pane input { width: 18px; height: 18px; margin: 0; accent-color: #2459b8; }
+.preference-pane .choice span { width: 142px; text-align: right; }
+.preference-pane select { width: 220px; height: 28px; border: 1px solid #6785bb; border-radius: 6px; background: #fff; color: #1c3263; font: 14px Helvetica, Arial, sans-serif; }

@@ -48,11 +48,11 @@ for (const [anchor,focus] of [[1,5],[5,1],[3,3]]) test(`arrow preserves range ${
 test('asset failure leaves usable static arrows and retries on reentry',async ({page}) => {
   await page.route('**/secondary-motion/manifest.json',route=>route.abort());
   await page.goto('/'); await click(page,'tray:text');
-  await control(page,'font-size-step:1').click(); await expect(page.locator('#font-size')).toHaveValue('36');
-  await control(page,'font-step:1').focus(); await page.keyboard.press('Enter'); await expect(page.locator('#font')).toHaveValue('serif');
+  await control(page,'font-size-step:1').click(); await expect(page.locator('#font-size')).toHaveValue('72');
+  await control(page,'font-step:1').focus(); await page.keyboard.press('Enter'); await expect(page.locator('#font')).toHaveValue('Chalkboard, sans-serif');
   await page.unroute('**/secondary-motion/manifest.json');
   await click(page,'tray:draw'); await click(page,'tray:text'); await expect(actor(page)).toBeVisible();
-  await control(page,'font-size-step:1').click(); await expect(page.locator('#font-size')).toHaveValue('48');
+  await control(page,'font-size-step:1').click(); await expect(page.locator('#font-size')).toHaveValue('96');
 });
 
 // Independent ordinary source compositor. No application renderer/controller import.
@@ -180,22 +180,22 @@ test('held arrows cancel outside, pointercancel, blur, keyboard repeat and targe
   await object(page);
   const larger = control(page,'font-size-step:1');
   await larger.hover(); await page.mouse.down(); await page.mouse.move(400,600); await page.mouse.up();
-  await expect(page.locator('#font-size')).toHaveValue('32');
+  await expect(page.locator('#font-size')).toHaveValue('48');
   await larger.evaluate(b=>b.addEventListener('pointerdown',e=>window.held=e.pointerId,{once:true}));
   await larger.hover(); await page.mouse.down();
   await larger.evaluate(b=>b.dispatchEvent(new PointerEvent('pointercancel',{bubbles:true,pointerId:window.held})));
-  await page.mouse.up(); await expect(page.locator('#font-size')).toHaveValue('32');
+  await page.mouse.up(); await expect(page.locator('#font-size')).toHaveValue('48');
   await larger.focus(); await page.keyboard.down('Space');
   await larger.dispatchEvent('keydown',{key:' ',repeat:true}); await page.keyboard.up('Space');
-  await expect(page.locator('#font-size')).toHaveValue('36');
+  await expect(page.locator('#font-size')).toHaveValue('72');
   await control(page,'font-size-step:1').focus(); await page.keyboard.down('Space');
   await page.evaluate(()=>window.dispatchEvent(new Event('blur'))); await page.keyboard.up('Space');
-  await expect(page.locator('#font-size')).toHaveValue('36');
+  await expect(page.locator('#font-size')).toHaveValue('72');
   await page.locator('#paper-canvas').click({position:{x:420,y:320}}); await page.locator('.object-text').last().fill('Other');
   await control(page,'font-size-step:1').hover(); await page.mouse.down();
   await page.locator('.object-text').first().focus(); await page.mouse.up();
-  await expect(page.locator('.object-text').first()).toHaveCSS('font-size','36px');
-  await expect(page.locator('.object-text').last()).toHaveCSS('font-size','36px');
+  await expect(page.locator('.object-text').first()).toHaveCSS('font-size','72px');
+  await expect(page.locator('.object-text').last()).toHaveCSS('font-size','72px');
 });
 test('selected object and undo redo refresh values without replacing a focused input',async ({page}) => {
   await object(page); await page.locator('#font-size').fill('42'); await page.locator('#font-size').press('Tab');
@@ -225,7 +225,7 @@ test('same tray rerender retains held arrow stream and commits once',async ({pag
   expect((await snap(page)).find(s=>s.name==='font-size-step:1').frameIndex).toBe(1);
   await click(page,'tray:text');
   expect((await snap(page)).find(s=>s.name==='font-size-step:1')).toMatchObject({frameIndex:1,state:1});
-  await page.mouse.up(); await expect(page.locator('#font-size')).toHaveValue('36');
+  await page.mouse.up(); await expect(page.locator('#font-size')).toHaveValue('72');
 });
 
 for (const id of ['font-size','font']) test(`art readiness retains focused ${id} identity and editing`, async ({page}) => {
@@ -244,7 +244,7 @@ for (const id of ['font-size','font']) test(`art readiness retains focused ${id}
     if(id==='font-size') {
       await page.keyboard.type('0');await expect(field).toHaveValue('420');await field.press('Tab');await expect(field).toHaveValue('336');
     } else {
-      await field.press('ArrowDown');await expect(field).toHaveValue('serif');
+      await field.press('ArrowDown');await expect(field).toHaveValue('Chalkboard, sans-serif');
     }
   } finally { release(); }
 });
@@ -259,8 +259,8 @@ for (const cancellation of ['Escape','blur','focus','pagehide','hidden']) test(`
     if(type==='hidden') {Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));Object.defineProperty(document,'hidden',{configurable:true,value:false});}
     else window.dispatchEvent(new Event(type));
   },cancellation);
-  await page.keyboard.up('Space');await expect(page.locator('#font-size')).toHaveValue('32');
-  await larger.focus();await page.keyboard.press('Space');await expect(page.locator('#font-size')).toHaveValue('36');
+  await page.keyboard.up('Space');await expect(page.locator('#font-size')).toHaveValue('48');
+  await larger.focus();await page.keyboard.press('Space');await expect(page.locator('#font-size')).toHaveValue('72');
 });
 
 for (const cancel of [false,true]) test(`fallback Space survives art readiness ${cancel?'cancelled':'accepted'} exactly once`,async({page})=>{
@@ -272,7 +272,7 @@ for (const cancel of [false,true]) test(`fallback Space survives art readiness $
     await control(page,'font-size-step:1').focus();await page.keyboard.down('Space');
     if(cancel) await page.keyboard.press('Escape');
     release();await expect(actor(page)).toBeVisible();await page.keyboard.up('Space');
-    await expect(page.locator('#font-size')).toHaveValue(cancel?'32':'36');
+    await expect(page.locator('#font-size')).toHaveValue(cancel?'48':'72');
   } finally { release(); }
 });
 
@@ -284,6 +284,6 @@ for (const cancel of [false,true]) test(`fallback pointer survives art readiness
     await control(page,'font-size-step:1').hover();await page.mouse.down();
     if(cancel)await page.keyboard.press('Escape');
     release();await expect(actor(page)).toBeVisible();await page.mouse.up();
-    await expect(page.locator('#font-size')).toHaveValue(cancel?'32':'36');
+    await expect(page.locator('#font-size')).toHaveValue(cancel?'48':'72');
   }finally{release();await page.mouse.up();}
 });

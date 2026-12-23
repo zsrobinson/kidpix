@@ -14,10 +14,11 @@
 .pack-dialog:focus { outline: 0; }
 .pack-dialog::backdrop { background: none; }
 .pack-stage { position: absolute; left: 0; top: 0; width: 1024px; height: 768px; pointer-events: none; }
-.pack-stage :is(button, input, .pack-list, .pack-panel) { pointer-events: auto; }
+.pack-stage :is(button, input, textarea, .pack-list, .pack-panel) { pointer-events: auto; }
 .pack-input { position: absolute; padding: 0 6px; border: 0; background: none; color: #111; font: 16px Helvetica, Arial, sans-serif; text-align: center; -webkit-user-select: text; user-select: text; }
 .pack-input:focus { outline: 0; }
-.pack-name-field { text-align: left; }
+.pack-name-field, .pack-letters { text-align: left; }
+.pack-letters { box-sizing: border-box; padding: 6px 8px; resize: none; }
 .pack-text { position: absolute; }
 .pack-name { display: grid; place-items: center; color: #1e3a70; font: 14px 'Lucida Grande', 'Lucida Sans Unicode', Verdana, sans-serif; }
 .pack-list { position: absolute; }
@@ -69,3 +70,31 @@
 .preference-pane input { width: 18px; height: 18px; margin: 0; accent-color: #2459b8; }
 .preference-pane .choice span { width: 142px; text-align: right; }
 .preference-pane select { width: 220px; height: 28px; border: 1px solid #6785bb; border-radius: 6px; background: #fff; color: #1c3263; font: 14px Helvetica, Arial, sans-serif; }
+
+.pack-panel > .video-content { align-self: center; width: 377px; font: 12px/1.3 'Lucida Grande', 'Segoe UI', Verdana, sans-serif; }
+.video-view { position: relative; height: 240px; overflow: hidden; border: 1px solid #808080; background: #111c2d; }
+.video-view video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.video-view video[hidden], .video-guideline[hidden] { display: none; }
+.video-guideline { position: absolute; left: calc(50% - 98px); top: 3px; box-sizing: border-box; width: 196px; height: 234px; border: 3px dashed #fff; border-radius: 50%; }
+.pack-panel .video-note { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 0 30px; font-size: 13px; pointer-events: none; }
+.video-bar { position: relative; display: flex; justify-content: center; align-items: center; gap: 5px; box-sizing: border-box; height: 58px; border: 1px solid #808080; border-top: 0; border-radius: 0 0 3px 3px; background: linear-gradient(#d2d8e2, #b3b8c3); }
+.video-button { width: 57px; height: 37px; padding: 0; border: 0; background: var(--up) center / 33px no-repeat; touch-action: manipulation; }
+.video-button[aria-pressed="true"] { background-image: var(--down); }
+.video-button:disabled { opacity: .4; }
+.video-button:active:enabled { filter: brightness(.82); }
+.video-button:focus-visible { outline: 2px solid #1f7fd6; outline-offset: -1px; border-radius: 19px; }
+.video-time { position: absolute; right: 18px; top: 50%; translate: 0 -50%; color: #dee1e7; font: 700 22px Arial, sans-serif; font-variant-numeric: tabular-nums; }
+[aria-pressed="true"] ~ .video-time { color: #5a6373; }
+.video-count { position: absolute; right: 8px; top: 50%; translate: 0 -50%; display: flex; width: 103px; justify-content: space-between; padding-inline: 18px; color: #5a637340; font: 700 36px Arial, sans-serif; }
+.video-count[hidden], .video-time[hidden] { display: none; }
+.video-count b.now { color: #d8261c; }
+.video-source { display: grid; grid-template-columns: 89px 181px; justify-content: start; align-items: center; margin: 7px 0 0 40px; text-align: left; }
+.video-source select { width: 100%; font: inherit; }
+.video-guide { display: flex; align-items: center; gap: 6px; margin: 8px 0 0 129px; }
+.pack-panel .video-words { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid #ffffff59; font-size: 11px; text-align: left; }
+
+.frame-choice { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.frame-tabs { display: flex; justify-content: center; gap: 4px; }
+.frame-tab { min-width: 118px; height: 32px; padding: 0 14px; border: 1px solid #6785bb; border-bottom: 0; border-radius: 9px 9px 0 0; background: #4c69ab; color: #d3e0f8; font: 700 13px Helvetica, Arial, sans-serif; touch-action: manipulation; }
+.frame-tab:hover { background: #5f7dc0; }
+.frame-tab[aria-selected="true"] { background: #9ab5e5; color: #1c3263; }

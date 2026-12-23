@@ -51,24 +51,37 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   overflow: hidden;
   touch-action: none;
 }
-#paper-canvas, #objects, #foreground, #backdrop, #scene-effects {
+#paper-canvas, #objects, #foreground, #backdrop, #object-frame {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
 #paper-canvas { cursor: crosshair; touch-action: none; }
-#objects, #scene-effects, #foreground, #backdrop { pointer-events: none; }
-#scene-effects { z-index: 4; }
+#objects, #object-frame, #foreground, #backdrop { pointer-events: none; }
+#object-frame { z-index: 4; }
 #foreground, #backdrop { object-fit: fill; }
 #foreground { z-index: 3; }
 #objects { z-index: 2; }
-.scene-object { position: absolute; border: 1px solid transparent; touch-action: none; user-select: none; }
-.scene-object img, .scene-object video { width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block; }
+.scene-object { position: absolute; touch-action: none; user-select: none; }
+.scene-object img, .scene-object video, .scene-object canvas { width: 100%; height: 100%; pointer-events: none; display: block; }
+.scene-object video { object-fit: contain; }
 .scene-object.is-selectable { pointer-events: auto; cursor: var(--cursor-grab, grab); }
-.scene-object.is-selected { border: 1px dashed #37b8ff; box-shadow: 0 0 0 1px #fff9; }
-.scene-object .object-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.16; }
-.scene-object .resize-object { position: absolute; width: 13px; height: 13px; right: -5px; bottom: -5px; border: 1px solid white; background: #2b96df; cursor: nwse-resize; }
+.placing .scene-object.is-selectable { pointer-events: none; }
+.scene-object .object-text { min-height: 100%; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.16; outline: none; }
+.frame-outline, .frame-strip, .frame-path, .frame-control, .object-puff { position: absolute; left: 0; top: 0; }
+.frame-outline { outline: 1px dashed #000; }
+.frame-strip { height: 12px; background: #37b8ff; pointer-events: auto; cursor: var(--cursor-grab, grab); touch-action: none; }
+.frame-path { width: 100%; height: 100%; overflow: visible; fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.frame-path .edge { stroke: #fff; stroke-width: 4; }
+.frame-path .line { stroke: #00f; stroke-width: 2; }
+.frame-path circle { fill: #00f; stroke: #fff; stroke-width: 1; }
+.frame-control { width: 28px; height: 28px; margin: 0; padding: 0; border: 0; background: var(--frame-art) var(--rest) 0 / auto 28px no-repeat; pointer-events: auto; touch-action: none; }
+.frame-control:active, .frame-control[aria-pressed="true"][data-object-control="path"] { background-position-x: var(--pressed); }
+.frame-control.nw, .frame-control.se { cursor: nwse-resize; }
+.frame-control.ne, .frame-control.sw { cursor: nesw-resize; }
+.object-puff { z-index: 5; width: 96px; height: 96px; margin: -48px 0 0 -48px; pointer-events: none; animation: puff .7s steps(7) forwards; }
+@keyframes puff { to { background-position-x: -672px; } }
 .object-text[contenteditable="true"] { cursor: var(--cursor-text, text); }
 .hit {
   position: absolute;
@@ -147,6 +160,8 @@ select { min-width: 0; }
   color: #0d2c4e;
   border-radius: 3px;
 }
+.removable-tile { position: relative; display: grid; }
+.removable-tile > :last-child { position: absolute; top: -6px; right: -6px; min-width: 26px; height: 26px; padding: 0 7px; border: 2px solid #fff; border-radius: 13px; background: #c8283a; color: #fff; font: 700 13px/1 Helvetica, Arial, sans-serif; }
 .asset-tile:hover, .asset-tile[aria-pressed="true"] { border-color: #fc662e; box-shadow: 0 0 0 1px #812a36; }
 .asset-tile img { width: 100%; height: 57px; object-fit: contain; }
 .asset-tile span { font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
@@ -223,8 +238,14 @@ select { min-width: 0; }
 #menu-items.unscaled-menu > button:hover { background: #24497c; color: white; }
 #menu-items.unscaled-menu details > div { position: static; min-width: 0; box-shadow: none; }
 #menu-items.unscaled-menu p { margin: 12px; font-size: 14px; line-height: 20px; }
+#menu-items [data-action="recent"]::after { content: '▸'; }
+#menu-items [data-action="recent"][aria-expanded="true"]::after { content: '▾'; }
+#recent-pictures { padding-left: 16px; }
+#recent-pictures:not([hidden]):not(:has(button)) { padding: 8px 14px 8px 28px; font-size: 14px; opacity: .7; }
+#menu-items [aria-checked="true"][data-action="spelling"]::before { content: '✓ '; }
 #menu-items hr { margin: 4px 8px; border: 0; border-top: 1px solid #a9bcc8; }
-#menu-items [data-key]::after { content: attr(data-key); float: right; margin-left: 28px; opacity: .6; }
+#menu-items [data-key], #menu-items [data-action="recent"] { display: flex; justify-content: space-between; align-items: center; gap: 28px; }
+#menu-items [data-key]::after { content: attr(data-key); opacity: .6; white-space: nowrap; }
 #menu-items.menu-bar {
   display: flex;
   align-items: stretch;
@@ -357,9 +378,6 @@ select { min-width: 0; }
 .print-form input { accent-color: #1d6fe0; }
 .print-form input[type="number"] { width: 56px; padding: 3px 5px; border: 1px solid #6785bb; border-radius: 4px; background: white; color: #111; font: inherit; }
 
-.record-dialog { width: min(480px, 90vw); color: white; background: #42669a; border: 5px ridge var(--ice); border-radius: 20px; padding: 18px; }
-.record-dialog::backdrop { background: #0a1627a6; }
-.record-dialog video { width: 100%; max-height: 48vh; background: #111c2d; }
 .media-record { font-size: 11px; }
 
 .tray-option { border-radius: 1px; }
@@ -466,6 +484,9 @@ input.text-value { padding: 0 3px 0 0; text-align: right; color-scheme: light; }
 .library-ghost.is-over-page { filter: none; }
 @media (prefers-reduced-motion: reduce) { .library-ghost { transition: none; } }
 /* Fingers need more than the 13px handle; its artwork stays the same size. */
-@media (any-pointer: coarse) { .scene-object .resize-object::after { content: ""; position: absolute; inset: -13px; } }
+@media (any-pointer: coarse) { .frame-control::after { content: ""; position: absolute; inset: -8px 0; } .frame-control.corner::after { inset: -10px; } }
 #tray-arrows { position: absolute; inset: 0; pointer-events: none; }
 #tray-arrows .pack-hit { pointer-events: auto; }
+#sound-recorder { position: absolute; inset: 0; pointer-events: none; }
+#sound-recorder .pack-hit { pointer-events: auto; }
+.recorder-time { position: absolute; left: 522px; top: 695px; width: 148px; height: 27px; display: grid; place-items: center; color: #00e6ff; font-size: 14px; font-weight: 700; }

@@ -100,7 +100,8 @@ test('chrome dragging avoids selection and image ghosts while text editing and l
   const tile = page.locator('#library-tray [data-asset][draggable="true"]').first();
   await expect(tile).toBeVisible();
   const before = await page.locator('#objects .scene-object').count();
-  await tile.dragTo(page.locator('#paper-canvas'), { targetPosition: { x: 400, y: 250 } });
+  // Dropped on the text box, which is movable now that a library is open.
+  await tile.dragTo(page.locator('#surface'), { targetPosition: { x: 400, y: 250 }, force: true });
   await expect(page.locator('#objects .scene-object')).toHaveCount(before + 1);
   expect(await page.evaluate(() => window.chromeDrags)).toEqual(['BUTTON']);
 });

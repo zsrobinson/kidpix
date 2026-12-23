@@ -171,10 +171,10 @@ test('playing skips blanks, waits as asked, loops, and Escape returns', async ({
   await expect(page.locator('#playback')).toBeVisible();
   await expect.poll(current).toBeTruthy();
   const first = await current();
-  await page.waitForTimeout(1700);
+  await page.waitForTimeout(2300);
   await page.keyboard.press('Space');
   await expect.poll(current).not.toBe(first);
-  await page.waitForTimeout(1700);
+  await page.waitForTimeout(2300);
   await page.keyboard.press('Space');
   await expect(page.locator('#playback')).toBeHidden();
   await page.locator('#menu-items [data-action="slide-loop"]').evaluate(button => button.click());

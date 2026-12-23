@@ -18,7 +18,9 @@ async function open(page, name = 'Stickers') {
   await expect(tiles(page).first()).toBeVisible();
 }
 async function center(locator) {
-  const box = await locator.boundingBox();
+  // The tray draws itself again as the rest of its art arrives.
+  let box = null;
+  await expect.poll(async () => { box = await locator.boundingBox(); return box; }).not.toBeNull();
   return [box.x + box.width / 2, box.y + box.height / 2];
 }
 async function pagePoint(page, x, y) {

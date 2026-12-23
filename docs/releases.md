@@ -2,6 +2,15 @@
 
 The current public build identifies its version, source revision and build time at [version.json](https://kidpix.zsrobinson.com/version.json). About also displays the version. Release validation includes the built-app browser suite and a repeat against the public site.
 
+## 0.33.0
+
+- Rebuild the Wacky Paint brushes, the Mega Mixer, the Mixer Wand, Sound Art and Hands-free from the original program, with its paint sounds. The Big Eraser's page effects move as they did.
+- Give placed objects the original edit frame: corner handles, flips, frame-by-frame buttons, loop and path. A path keeps the speed it was drawn at.
+- Rebuild the Sound Recording tray and the Record Video dialog, and keep recordings and imported files in My Sounds, My Movies and My Backgrounds.
+- Choose movie frames in the Video Frames dialog, and let the trash can take a movie away.
+- Add the remaining menu commands: Flatten Text, Stickers and Movies, Alphabet Text, Say It This Way, Enlarge to Fill Canvas, templates and the original shortcuts.
+- Full suites: 413 Node, 981 development, 871 built and 736 WebKit cases pass, with the existing skips. The cases that failed were tests that no longer matched the rebuilt trays or that raced under load; each was corrected and repeated.
+
 ## 0.32.0
 
 - Rebuild the Slide Show from its own control archive: numbered slots that may stay empty, dragging with an insertion line, the two-step trash, saved shows as suitcases, page advance, sounds and background color for each slide, and the 30 original transitions. Shows play full-window, loop or wait for a click, and print in the five original layouts.

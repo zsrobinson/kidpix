@@ -3,7 +3,8 @@ import { pencilPredictions } from './pencil-prediction.js'
 import { interactionOwner, onInteractionInactive } from './interaction-owner.js'
 import { pointerSamples, createPressureInput, pressureFactor, interpolatePressure, nativePressurePoint } from './pointer-samples.js'
 import { brushOpacity, brushSpacing, drawBrushDab } from './paint-brushes.js'
-import { cutoutContours, makeFillRenderer, makeSurface, mixPixels } from './paint-pixels.js'
+import { createMixerWand, mixerWandDab, mixPage } from './mixer-effects.js'
+import { cutoutContours, makeFillRenderer, makeSurface } from './paint-pixels.js'
 import { drawOriginalDab, originalDab, nativeDabPlacement } from './paint-original.js'
 import { createPaintAudio } from './paint-audio.js'
 import { createNativeSprayAssets } from './native-spray-assets.js'
@@ -11,6 +12,8 @@ import { selectNativeShape, drawNativeShape, drawNativeSprayFrame } from './nati
 import { createNativeMovingPaint } from './native-moving-paint.js'
 import { createNativeBrushTracking, nativeBrushLine, resolveNativeBrushLineSpacing } from './native-brush-tracking.js'
 import { createNativeMarkerStroke } from './native-marker.js'
+import { SILENCE, SOUND_BRUSHES, startHandsFree, startSoundStroke } from './sound-art.js'
+import { ABC_FONT, loadWackyArt, startWackyStroke, wackyArtNames, wackyLine, wackyName } from './wacky-brushes.js'
 
 const shapes = new Set(['line', 'curve', 'rectangle', 'ellipse', 'polygon'])
 const drawingTools = new Set(['pencil', 'chalk', 'crayon', 'marker'])
@@ -211,7 +214,7 @@ export function createPaint(canvas, hooks = {}) {
   let soundStroke = null
   let cutoutRegions = null
   let cutoutRequest = null
-  let lastSoundAt = 0
+  let soundRender = null
   let pendingShape = null
   let selection = null
   const freshSelections = new WeakMap()
@@ -233,12 +236,91 @@ export function createPaint(canvas, hooks = {}) {
     },
   })
 
+  // Strokes let go of whose paint is still moving: drips and pixie dust.
+  let settling = []
+  let wackyRender = null
+  const wackyArt = new Map()
+
+  const isWacky = brush => brush.tool === 'brush' && brush.mode === 'wacky'
+
+  function wackyReady(variant) {
+    const name = wackyName(variant)
+    if (!wackyArt.has(name)) {
+      const entry = { art: null }
+      entry.ready = Promise.all([
+        loadWackyArt(wackyArtNames(variant), originalTools, loadAsset),
+        name === 'abc-text' ? hooks.ensureFont?.(ABC_FONT) : null,
+      ]).then(([art]) => { entry.art = art })
+      entry.ready.catch(() => wackyArt.delete(name))
+      wackyArt.set(name, entry)
+    }
+    return wackyArt.get(name)
+  }
+
+  function beginWacky(common, point, event) {
+    const { options: brush } = common
+    const { art: pieces } = wackyReady(brush.variant)
+    if (!pieces) return null
+    const color = channels(brush.color)
+    const current = { ...common, type: 'wacky', nativeDabs: true, random: Math.random, step: 0 }
+    if (common.dab && common.image) {
+      current.nativeTracking = createNativeBrushTracking({ spacing: 1, lineSpacing: 1 })
+      for (const emission of current.nativeTracking.begin(nativePoint(point))) drawDab(current, emission)
+    }
+    current.stroke = startWackyStroke(brush.variant, {
+      ink: preview, clear: clearPreview, make: makeSurface, page: { width, height }, art: pieces, color,
+      under() { compose(sample, { includeForeground: false }); return sample },
+      ordinal: Math.max(1, Math.min(3, (brush.sizeIndex ?? 1) + 1)),
+      text: brush.brushText, sound: patient => paintAudio.mark(patient), keys: strokeKeys(event),
+    }, nativePoint(point), performance.now())
+    return current
+  }
+
+  const strokeKeys = event => ({ shift: event.shiftKey, option: event.altKey, control: event.ctrlKey, command: event.metaKey || event.ctrlKey })
+
+  function endWacky(current) {
+    current.nativeTracking?.end()
+    current.stroke.end(performance.now())
+    if (current.stroke.drawn) commitPreview(current, 'brush')
+    else clearPreview()
+    current.stroke.setInk(art)
+    settling.push(current.stroke)
+    pollWacky()
+  }
+
+  function pollWacky() {
+    if (wackyRender !== null) return
+    wackyRender = requestAnimationFrame(() => {
+      wackyRender = null
+      const now = performance.now()
+      settling = settling.filter(stroke => stroke.tick(now))
+      const alive = gesture?.type === 'wacky' && gesture.stroke.tick(now)
+      render()
+      if (alive || settling.length) pollWacky()
+    })
+  }
+
+  function settleWacky() {
+    for (const stroke of settling) stroke.finish(art)
+    settling = []
+  }
+
   function brushAsset(brush) {
     if (brush.asset) return brush.asset
     if (!originalTools) return null
-    const dab = originalDab(brush)
+    const dab = brushDab(brush)
     if (dab) return `${originalTools}brushes/${dab.id}.png`
     return null
+  }
+
+  // Drippy Paint runs its drips off an ordinary round line.
+  function brushDab(brush) {
+    if (brush.tool === 'mixer') return brush.mode === 'wand' ? mixerWandDab(brush.variant, brush.sizeIndex ?? 1) : null
+    const line = isWacky(brush) && wackyLine(brush.variant)
+    if (!line) return originalDab(brush)
+    const tier = Math.max(0, Math.min(2, brush.sizeIndex ?? 1))
+    return { id: line + tier, sizeOrdinal: tier + 1, spacing: 1, jitter: 0, shadow: 0, glint: 0, density: 0, spatter: 0,
+      dryOut: 0, shadowBias: 0, glintBias: 0, textureBias: 1, blendClass: 'generic' }
   }
 
   function loadAsset(asset) {
@@ -270,9 +352,11 @@ export function createPaint(canvas, hooks = {}) {
   }
 
   function visibleInk() {
-    if (!movingPaint.active) return art
+    if (!movingPaint.active && !settling.length) return art
     snapshotInk.clearRect(0, 0, width, height)
     snapshotInk.drawImage(art.canvas, 0, 0)
+    // Kept as they will end up, so undoing a later stroke can't freeze a drip.
+    for (const stroke of settling) stroke.finish(snapshotInk)
     movingPaint.drawTo(snapshotInk)
     return snapshotInk
   }
@@ -283,6 +367,7 @@ export function createPaint(canvas, hooks = {}) {
 
   function loadSnapshot(state) {
     movingPaint.discard()
+    settling = []
     art.putImageData(state.image, 0, 0)
     background = state.background
     foreground = state.foreground
@@ -312,9 +397,12 @@ export function createPaint(canvas, hooks = {}) {
     // dabs when interrupted, with one undo checkpoint before tool cleanup.
     if (current?.nativeTracking && current.type === 'stroke') commitPreview(current)
     if (current?.type === 'native-moving') finishMovingStroke(current)
+    if (current?.type === 'wacky') endWacky(current)
+    settleWacky()
     movingPaint.flush()
     paintAudio.stop()
-    soundStroke = null
+    if (current?.type === 'sound') rest(current)
+    finishSound()
     pendingShape = null
     clearPreview()
     render()
@@ -389,6 +477,8 @@ export function createPaint(canvas, hooks = {}) {
       if (includePreview && active && active.type !== 'native-moving') overlayStrokeTo(context, active, displaySource)
     }
     movingPaint.drawTo(context)
+    for (const stroke of settling) stroke.show(context)
+    if (includePreview && active?.type === 'wacky') active.stroke.show(context)
     if (includeForeground) renderForegroundTo(context)
     context.restore()
   }
@@ -469,9 +559,12 @@ export function createPaint(canvas, hooks = {}) {
 
   const nativePoint = point => ({ x: Math.floor(point.x), y: Math.floor(point.y) })
 
+  const channels = color => color.slice(1).match(/../g).map(value => parseInt(value, 16))
+  const mixerSettings = brush => ({ size: Math.max(1, Math.min(3, (brush.sizeIndex ?? 1) + 1)), color: channels(brush.color), option: brush.invertTexture })
+
   function markerStroke(brush, dab) {
     compose(sample, { includeForeground: false })
-    const color = brush.color.slice(1).match(/../g).map(value => parseInt(value, 16))
+    const color = channels(brush.color)
     return createNativeMarkerStroke(sample.getImageData(0, 0, width, height), preview,
       { color, deferUploads: true, density: dab.density, texture: brush.nativeTexture,
         textureBias: dab.textureBias, invertTexture: brush.invertTexture })
@@ -504,49 +597,87 @@ export function createPaint(canvas, hooks = {}) {
   }
 
   function commitPreview(current, kind = current.options.tool) {
+    current.nativeMarker?.finish?.()
     const before = snapshot()
     overlayStrokeTo(art, current)
     clearPreview()
     remember(before, kind)
   }
 
+  const soundSurface = brush => ({
+    ink: preview, make: makeSurface, page: { width, height }, color: channels(brush.color),
+    size: Math.max(1, Math.min(3, (brush.sizeIndex ?? 1) + 1)),
+    under() { compose(sample, { includeForeground: false }); return sample },
+  })
+  const soundBrush = brush => (brush.effectIndex ?? 0) % SOUND_BRUSHES
+  const isHandsFree = brush => brush.tool === 'sound' && brush.mode === 'hands-free'
+
+  // One undo step covers what a sound painted and any coasting after it, which
+  // joins the picture without a step of its own.
+  function rest(current) {
+    current.stroke.settle()
+    if (current.recorded) {
+      overlayStrokeTo(art, current)
+      clearPreview()
+    } else if (current.painted) commitPreview(current, 'sound')
+    else clearPreview()
+    current.recorded = current.painted = false
+  }
+
   function finishSound() {
     if (!soundStroke) return
     const current = soundStroke
     soundStroke = null
-    commitPreview(current, 'sound')
+    rest(current)
   }
 
-  function respondToSound() {
-    const now = performance.now()
-    const level = Number(options.level) || 0
-    if (level < 0.018) {
-      if (soundStroke && now - lastSoundAt > 230) finishSound()
-      return
+  const heard = () => hooks.listen?.() || SILENCE
+
+  function pollSound() {
+    if (soundRender !== null || !(gesture?.type === 'sound' || isHandsFree(options) && hooks.listen)) return
+    soundRender = requestAnimationFrame(now => {
+      soundRender = null
+      if (gesture?.type === 'sound') holdSound(gesture, now)
+      else if (isHandsFree(options)) fly(now)
+      pollSound()
+    })
+  }
+
+  function holdSound(current, now) {
+    // The program looks at the pointer and the sound about every 5 ms.
+    const turns = Math.max(1, Math.min(12, Math.trunc((now - current.polledAt) / 5)))
+    current.polledAt = now
+    const sound = heard()
+    for (let turn = 0; turn < turns; turn++) current.painted = current.stroke.poll(sound, nativePoint(current.end)) || current.painted
+    render()
+  }
+
+  function fly(now) {
+    const brush = activeOptions({})
+    if (!soundStroke) {
+      soundStroke = { type: 'sound', options: brush, polledAt: now, heardAt: 0, painted: false, recorded: false }
+      soundStroke.stroke = startHandsFree(soundBrush(brush), soundSurface(brush), now)
     }
-    if (now - lastSoundAt < 42) return
-    const mouseStroke = gesture?.type === 'sound' ? gesture : null
-    if (!mouseStroke && (gesture || options.mode !== 'hands-free')) return
-    lastSoundAt = now
-    const brush = mouseStroke?.options || activeOptions({})
-    const pitch = Math.max(0, Math.min(1, options.pitch ?? 0.35))
-    const size = Math.min(86, Math.max(4, brush.size + level * 115))
-    if (!mouseStroke && !soundStroke) {
-      const random = makeRandom(Math.round(now))
-      soundStroke = { options: brush, random, step: 0, end: { x: width / 2, y: height / 2 } }
+    const current = soundStroke
+    current.options = brush
+    current.stroke.recolor(channels(brush.color), Math.max(1, Math.min(3, (brush.sizeIndex ?? 1) + 1)))
+    const sound = heard()
+    if (sound.peak && sound.bin) {
+      // A sound after a pause starts a new undo step.
+      if (current.recorded) { rest(current); current.stroke.prepare() }
+      current.heardAt = now
+    } else if (current.painted && !current.recorded && now - current.heardAt > 400) {
+      rest(current)
+      current.stroke.prepare()
+      current.recorded = true
     }
-    const current = mouseStroke || soundStroke
-    const point = { ...current.end }
-    if (!mouseStroke) {
-      const angle = pitch * 6 + current.step * 0.17
-      point.x = (point.x + Math.cos(angle) * size * 0.8 + width) % width
-      point.y = (point.y + Math.sin(angle) * size * 0.8 + height) % height
-      current.end = point
+    let painted = false
+    for (let turn = 0; turn < 3 && now - current.polledAt >= 1000 / 60 - 1; turn++) {
+      current.polledAt = Math.max(current.polledAt + 1000 / 60, now - 50)
+      painted = current.stroke.poll(sound, current.polledAt, 6) || painted
     }
-    const variant = ['rainbow', 'bubbles', 'confetti'].includes(brush.variant) ? brush.variant : 'wacky'
-    drawBrushDab(preview, point, {
-      ...brush, tool: 'wacky', variant, size, effectIndex: brush.effectIndex % 4,
-    }, null, current.random, current.step++)
+    if (!painted) return
+    current.painted = true
     render()
   }
 
@@ -756,12 +887,7 @@ export function createPaint(canvas, hooks = {}) {
         y: current.last.y + (end.y - current.last.y) * fraction,
         ...(current.pressureInput ? { pressure: interpolatePressure(current.last, end, fraction) } : {}),
       }
-      if (current.type === 'mixer') {
-        compose(sample, { includeForeground: false, includePreview: true })
-        mixPixels(sample, preview, point, brush)
-      } else {
-        drawDab(current, point, targetContext)
-      }
+      drawDab(current, point, targetContext)
       offset += spacing
     }
     current.remainder = (current.remainder + length) % spacing
@@ -862,6 +988,15 @@ export function createPaint(canvas, hooks = {}) {
     selection = null
     remember(before, 'clear')
     return true
+  }
+
+  // Something drawn over the picture becomes part of it.
+  function flatten(draw) {
+    cancel()
+    updateId++
+    const before = snapshot()
+    draw(art)
+    remember(before, 'flatten')
   }
 
   function reset() {
@@ -972,9 +1107,9 @@ export function createPaint(canvas, hooks = {}) {
       hooks.onError?.(new Error(`Loading the original ${moving ? 'moving paints' : 'spray shapes'}. Try again in a moment.`))
       return
     }
-    if (tool === 'sound' && brush.mode === 'hands-free') return
+    if (isHandsFree(brush)) return
     const image = cachedAsset(brushAsset(brush))
-    const dab = originalDab(brush)
+    const dab = brushDab(brush)
 
     if ((pendingShape?.type === 'curve' || pendingShape?.points) && !claimContact(event)) return
     if (pendingShape?.type === 'curve') {
@@ -1025,17 +1160,23 @@ export function createPaint(canvas, hooks = {}) {
     }
 
     if (!claimContact(event)) return
-    paintAudio.start(brush)
+    paintAudio.start(brush, point)
     clearPreview()
     const common = { start: point, end: point, options: brush, pointerId: event.pointerId, image, dab, nativeShapes }
     if (dab?.blendClass === 'marker' && image) common.nativeMarker = markerStroke(brush, dab)
+    if (tool === 'mixer' && brush.mode === 'wand' && image) {
+      compose(sample, { includeForeground: false })
+      common.nativeMarker = createMixerWand(sample.getImageData(0, 0, width, height), preview, variant, mixerSettings(brush))
+    }
 
     if (tool === 'spray' && moving) {
       gesture = { ...common, type: 'native-moving', before: snapshot(), remembered: false }
       movingPaint.begin(point, sprayBundle)
     } else if (tool === 'sound') {
-      gesture = { ...common, type: 'sound', random: makeRandom(Math.round(performance.now())), step: 0 }
-      respondToSound()
+      const stroke = startSoundStroke(soundBrush(brush), soundSurface(brush), nativePoint(point))
+      gesture = { ...common, type: 'sound', stroke, polledAt: performance.now() }
+      holdSound(gesture, performance.now())
+      pollSound()
     } else if (tool === 'bucket') {
       compose(sample, { includeForeground: false })
       const fillAt = makeFillRenderer(sample, pixelFor(point), brush, image)
@@ -1063,11 +1204,15 @@ export function createPaint(canvas, hooks = {}) {
       const current = { ...common, type: 'shape', shape: variant }
       if (variant === 'polygon') pendingShape = { ...current, points: [point] }
       else gesture = current
-    } else if (tool === 'mixer') {
+    } else if (tool === 'mixer' && brush.mode !== 'wand') {
       compose(sample, { includeForeground: false })
-      mixPixels(sample, preview, point, brush)
-      if (brush.mode === 'mega' || variant === 'mega') commitPreview(common)
-      else gesture = { ...common, type: 'mixer', last: point, remainder: 0 }
+      preview.putImageData(mixPage(sample.getImageData(0, 0, width, height), variant,
+        { ...mixerSettings(brush), point: pixelFor(point) }), 0, 0)
+      commitPreview(common)
+    } else if (isWacky(brush)) {
+      gesture = beginWacky(common, point, event)
+      if (gesture) pollWacky()
+      else { releaseContact(); paintAudio.stop() }
     } else {
       if (tool === 'eraser') brush.color = '#ffffff'
       const random = makeRandom(Math.floor(point.x * 14399 + point.y * 131 + performance.now()))
@@ -1122,10 +1267,17 @@ export function createPaint(canvas, hooks = {}) {
     const current = gesture
     clearPrediction()
     let predictionSampleAfter = predictionAfter
-    paintAudio.move(current.end, point)
+    paintAudio.move(point)
     current.end = point
     if (current.type === 'native-moving') {
       movingPaint.move(point)
+    } else if (current.type === 'wacky') {
+      current.stroke.setKeys(strokeKeys(event))
+      for (const entry of pointerSamples(event)) {
+        const at = nativePoint(pointFor(entry))
+        if (current.nativeTracking) for (const emission of current.nativeTracking.track(at)) drawDab(current, emission)
+        current.stroke.move(at, performance.now())
+      }
     } else if (current.type === 'shape') {
       current.end = constrain(current.start, point, current.shape, event.shiftKey)
       drawShape(current, current.end)
@@ -1148,7 +1300,7 @@ export function createPaint(canvas, hooks = {}) {
         preview.drawImage(current.piece.canvas, current.piece.bounds.x + dx, current.piece.bounds.y + dy)
       }
     } else if (current.type === 'sound') {
-      respondToSound()
+      current.end = point
     } else if (current.nativeShapes) {
       // The native cyclic shape renderer is throttled by time, not distance;
       // bitmap registration supplies placement without jitter or rotation.
@@ -1182,13 +1334,17 @@ export function createPaint(canvas, hooks = {}) {
     clearPrediction()
     const current = gesture
     stopNativeBrushPolling(current)
-    if (current.nativeTracking) current.nativeTracking.end()
+    if (current.type === 'wacky') handleMove(event)
+    else if (current.nativeTracking) current.nativeTracking.end()
     else handleMove(event)
     gesture = null
     releaseContact()
     paintAudio.stop(true)
     if (current.type === 'native-moving') {
       finishMovingStroke(current)
+    } else if (current.type === 'wacky') {
+      endWacky(current)
+      render()
     } else if (current.type === 'select') {
       completeSelection(current.selection, current.options)
       render()
@@ -1201,10 +1357,11 @@ export function createPaint(canvas, hooks = {}) {
     } else if (current.type === 'shape' && current.shape === 'curve' && distance(current.start, current.end) > 1) {
       pendingShape = { ...current, type: 'curve' }
       render()
-    } else if (current.type !== 'sound' || current.step) {
-      commitPreview(current)
-    } else {
+    } else if (current.type === 'sound') {
+      rest(current)
       render()
+    } else {
+      commitPreview(current)
     }
   }
 
@@ -1316,8 +1473,7 @@ export function createPaint(canvas, hooks = {}) {
     options = { ...options, ...next }
     options.variant ||= 'freehand'
     canvas.style.cursor = hooks.cursorFor?.(options) || cursors[toolAliases[options.tool] || options.tool] || 'crosshair'
-    if (options.tool === 'sound' && 'level' in next) respondToSound()
-    if (Object.keys(next).every(key => key === 'level' || key === 'pitch')) return
+    pollSound()
     const brush = activeOptions({})
     paintAudio.prepare(brush)
     if (brush.tool === 'spray') {
@@ -1328,6 +1484,7 @@ export function createPaint(canvas, hooks = {}) {
       return nativeSprayAssets.load(moving ? 'moving-spray' : 'spray', id)
     }
     if (brush.tool !== 'eyedropper') { shapeBankId = null; nextNativeShape = null }
+    if (isWacky(brush)) return Promise.all([wackyReady(brush.variant).ready, loadAsset(brushAsset(brush))])
     const asset = brushAsset(brush)
     if (options.variant === 'cookie-cutter' && originalTools && !cutoutRequest) {
       cutoutRequest = fetch(`${originalTools}cutouts/regions.json`).then(response => {
@@ -1452,6 +1609,7 @@ export function createPaint(canvas, hooks = {}) {
     undo,
     redo,
     clear,
+    flatten,
     reset,
     cancel,
     copy,

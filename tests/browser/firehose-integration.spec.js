@@ -142,12 +142,8 @@ for (const failure of ['snapshot', 'commit']) test(`injected ${failure} failure 
         return draw.apply(this, args);
       };
     } else {
-      const root = document.querySelector('#objects');
-      const replace = root.replaceChildren;
-      root.replaceChildren = function (...args) {
-        root.replaceChildren = replace;
-        throw Error('commit failure');
-      };
+      const node = document.querySelector('.scene-object');
+      node.remove = () => { delete node.remove; throw Error('commit failure'); };
     }
   }, failure);
   await page.locator('#hit-layer [data-action="clear"]').evaluate(b => b.click());
@@ -242,8 +238,8 @@ test('failed playing-picture commit retains track ownership and the suspended sc
   const prior = await page.locator('[data-object="text"]').evaluate(node => ({ x: node.style.left, y: node.style.top }));
   await page.evaluate(() => {
     window.originalTracks = [...window.activePlayers].filter(player => player.src.includes('water-cleaner-7433'));
-    const root = document.querySelector('#objects'), replace = root.replaceChildren;
-    root.replaceChildren = function (...args) { root.replaceChildren = replace; throw Error('commit failure'); };
+    const node = document.querySelector('.scene-object');
+    node.remove = () => { delete node.remove; throw Error('commit failure'); };
   });
   await fire(page);
   await page.clock.runFor(2200);

@@ -17,14 +17,19 @@ import './style.css';
 import { createPaint } from './paint.js';
 import { createPencilPreviewPreference } from './pencil-preview-preference.js';
 import { createScene, placedSize } from './scene.js';
+import { createObjectFrame } from './object-frame.js';
 import { attachLibraryDrag } from './library-drag.js';
 import { createAutosave, openDocuments } from './autosave.js';
+import { createPronunciations } from './pronunciations.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
-import { askDocument, createHeading, framePanel, framePill } from './native-dialogs.js';
+import { askDocument, askFlatten, askFrame, askLetters, askName, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel } from './native-dialogs.js';
+import { createMyMedia } from './my-media.js';
+import { createSoundRecorder } from './sound-recorder.js';
 import { createTrayArrows, wrapRow } from './tray-arrows.js';
 import { createSlideRoom, thumbnailOf } from './slide-room.js';
 import { makeId } from './id.js';
-import { readData, recordMedia } from './recording.js';
+import { posterOf, readData } from './recording.js';
+import { askVideo } from './record-video.js';
 import { editStamp, cancelStampEditor } from './native-stamp-editor.js';
 import { loadCatalog, original, originalCssUrl, rebaseProject } from './library.js';
 import { highlightLibraryItem, libraryCategories, showOriginalLibrary, trayKey } from './library-tray.js';
@@ -42,6 +47,7 @@ import { createNativeActionMotion, actionTarget } from './native-action-motion.j
 import { createNativeCategoryMotion, createCategoryIdentity } from './native-category-motion.js';
 import { createNativeStampMotion } from './native-stamp-motion.js';
 import { createNativeSecondaryMotion } from './native-secondary-motion.js';
+import { HEARING_MS, latestWindow, measureSound } from './sound-art.js';
 
 // Install before any application or popup capture handler.
 interactionOwner(document);
@@ -60,7 +66,6 @@ let catalogStatus = 'Loading the original libraries…';
 let soundPreview;
 let picturePlayers = [];
 let soundInput;
-let soundMeter;
 let micRequest = 0;
 let notice;
 let loadingProject = false;
@@ -73,7 +78,6 @@ let nativeTrays = {};
 let disconnectTraySprites;
 let libraryManifest;
 let importKind = 'image';
-const importedAssets = new Map();
 let paperPage = 0;
 let paperOpen = false;
 let selectedPaper = 12300;
@@ -95,17 +99,19 @@ const button = (action, label, x, y, w, h, extra = '') =>
 const applePlatform = /Mac|iP(ad|hone|od)/.test(navigator.platform);
 const menuKeys = {
   new: 'N', open: 'O', save: 'S', 'save-as': '⇧S', print: 'P', undo: 'Z', redo: '⇧Z', 'edit:cut': 'X', 'edit:copy': 'C', 'edit:paste': 'V',
-  enlarge: 'L', preferences: ',', 'slide-new': 'N', 'slide-find': 'O', 'slide-save': 'S', 'slide-save-as': '⇧S', 'slide-print': 'P',
+  'select-text': 'A', enlarge: 'L', preferences: ',', 'help-tags': '/', flipbook: '⇧A', 'save-template': '⇧⌥S', 'slide-load': '⇧O', 'slide-new': 'N', 'slide-find': 'O', 'slide-save': 'S', 'slide-save-as': '⇧S', 'slide-print': 'P',
 };
 const menuKey = action => {
   const key = menuKeys[action];
   if (!key) return '';
-  return ` data-key="${applePlatform ? key.replace(/(⇧?)(.)/, '$1⌘$2') : key.replace(/(⇧?)(.)/, (_, shift, letter) => `Ctrl+${shift && 'Shift+'}${letter}`)}"`;
+  const [, shift, option, letter] = key.match(/(⇧?)(⌥?)(.)/);
+  return ` data-key="${applePlatform ? `${option}${shift}⌘${letter}` : `${shift && 'Shift+'}Ctrl+${option && 'Alt+'}${letter}`}"`;
 };
 const menu = (label, commands, zone) => `<details${zone ? ` data-zone="${zone}"` : ''}><summary>${label}</summary><div>${commands.map(([action, title, only]) => {
   if (action === '-') return `<hr${title ? ` data-zone="${title}"` : ''}>`;
+  if (action === 'recent') return `<button type="button" data-action="recent" data-zone="${only}" aria-expanded="false" aria-controls="recent-pictures">${title}</button><div id="recent-pictures" data-zone="${only}" hidden></div>`;
   const preview = action === 'pencil-preview';
-  return `<button type="button" data-action="${action}"${menuKey(action)}${only ? ` data-zone="${only}"` : ''}${preview ? ` role="switch" aria-checked="${pencilPreview.enabled}" aria-describedby="pencil-preview-help"` : ''}>${preview ? `<span aria-hidden="true" id="pencil-preview-check">${pencilPreview.enabled ? '✓' : '○'}</span> ` : ''}${title}</button>${preview ? '<p id="pencil-preview-help">Temporary browser estimates for supported pen/freehand Pencil only. May shift or do nothing without estimates.</p>' : ''}`;
+  return `<button type="button" data-action="${action}"${menuKey(action)}${only ? ` data-zone="${only}"` : ''}${preview ? ` role="switch" aria-checked="${pencilPreview.enabled}" aria-describedby="pencil-preview-help"` : ''}>${preview ? `<span aria-hidden="true" id="pencil-preview-check">${pencilPreview.enabled ? '✓' : '○'}</span> ` : ''}${title}</button>${preview ? '<p id="pencil-preview-help" class="visually-hidden">Temporary browser estimates for supported pen/freehand Pencil only. May shift or do nothing without estimates.</p>' : ''}`;
 }).join('')}</div></details>`;
 
 app.innerHTML = `
@@ -119,7 +125,7 @@ app.innerHTML = `
           <canvas id="paper-canvas" width="720" height="542" tabindex="0" aria-label="Drawing area"></canvas>
           <div id="objects"></div>
           <canvas id="foreground" width="720" height="542" aria-hidden="true"></canvas>
-          <canvas id="scene-effects" width="720" height="542" aria-hidden="true"></canvas>
+          <div id="object-frame" hidden></div>
         </div>
         <output id="slide-count" aria-label="Current slide and number of slides"></output>
         <input id="picture-title" aria-label="Picture title" value="KidPix1" maxlength="55" spellcheck="false">
@@ -135,6 +141,7 @@ app.innerHTML = `
         <div id="tray-buttons"></div>
         <div id="library-tray" hidden></div>
         <div id="tray-arrows"></div>
+        <div id="sound-recorder" hidden></div>
         <div id="palette" hidden></div>
         <div id="paper-picker" hidden></div>
       </section>
@@ -143,22 +150,25 @@ app.innerHTML = `
         <button id="menu-trigger" type="button" aria-label="Show menus" aria-expanded="false" data-action="menu">▼</button>
         <div id="menu-items" hidden>
           ${menu('File', [
-            ['new', 'New Picture', 'paint'], ['open', 'Open Picture…', 'paint'], ['slide-new', 'New Slide Show', 'slides'], ['slide-find', 'Open Slide Show…', 'slides'],
-            ['ideas', 'Idea Machine…', 'paint'], ['-'],
-            ['save', 'Save', 'paint'], ['save-as', 'Save As…', 'paint'], ['slide-save', 'Save', 'slides'], ['slide-save-as', 'Save As…', 'slides'],
-            ['export', 'Export PNG…', 'paint'], ['stereo', 'Export to 3D…', 'paint'], ['slide-file', 'Save to a File…', 'slides'], ['-'],
+            ['new', 'New', 'paint'], ['open', 'Open…', 'paint'], ['slide-new', 'New', 'slides'], ['slide-find', 'Open…', 'slides'],
+            ['recent', 'Open Recent', 'paint'], ['ideas', 'Idea Machine…', 'paint'], ['-'],
+            ['save', 'Save', 'paint'], ['save-as', 'Save As…', 'paint'], ['save-template', 'Save As Template…', 'paint'], ['slide-save', 'Save', 'slides'], ['slide-save-as', 'Save As…', 'slides'],
+            ['-', 'paint'], ['export', 'Export…', 'paint'], ['stereo', 'Export to 3D…', 'paint'], ['slide-file', 'Save to a File…', 'slides'], ['-'],
             ['print', 'Print…', 'paint'], ['slide-print', 'Print…', 'slides'],
           ])}
           ${menu('Edit', [
-            ['undo', 'Undo'], ['redo', 'Redo'], ['-'], ['edit:cut', 'Cut'], ['edit:copy', 'Copy'], ['edit:paste', 'Paste'],
-            ['-', 'paint'], ['enlarge', 'Enlarge to Fill Canvas', 'paint'], ['clear', 'Erase Picture', 'paint'], ['-', 'slides'], ['slide-delete', 'Delete Slide', 'slides'],
+            ['undo', 'Undo'], ['redo', 'Redo'], ['-'], ['edit:cut', 'Cut'], ['edit:copy', 'Copy'], ['edit:paste', 'Paste'], ['select-text', 'Select All Text', 'paint'],
+            ['-', 'paint'], ['spelling', 'Check Spelling As You Type', 'paint'], ['-', 'paint'], ['enlarge', 'Enlarge to Fill Canvas', 'paint'],
+            ['-', 'slides'], ['slide-delete', 'Delete Slide', 'slides'], ['-'], ['preferences', 'Kid Pix Preferences…'],
           ])}
           ${menu('Import', [
             ['import-background', 'Background…'], ['import-image', 'Graphic…'], ['import-movie', 'Movie File…'], ['record-video', 'Video Narration…'],
-            ['-'], ['import-sound', 'Sound…'], ['record-sound', 'Record Sound…'],
+            ['-'], ['import-sound', 'Sound…'],
           ], 'paint')}
           ${menu('Paint Zone', [
-            ['make-sticker', 'Make Sticker'], ['flipbook', 'Add to Slide Show'], ['-'], ['play', 'Play Picture'], ['path', 'Path Animation Tool'], ['loop-path', 'Loop Path'], ['preview-object', 'Play Object'],
+            ['letters', 'Alphabet Text…'], ['pronounce', 'Say It This Way…'], ['-'],
+            ['flatten:text', 'Flatten Text…'], ['flatten:stickers', 'Flatten Stickers &amp; Animations…'], ['flatten:movies', 'Flatten Movies…'], ['-'],
+            ['make-sticker', 'Make Sticker'], ['-'], ['flipbook', 'Add to Slide Show'],
             ['-'], ['pencil-preview', 'Pencil preview (experimental)'],
           ], 'paint')}
           ${menu('Slide Show', [
@@ -167,7 +177,7 @@ app.innerHTML = `
             ['slide-load', 'Load Picture…'], ['slide-open', 'Edit Picture'], ['slide-blanks', 'Delete Blank Slides'],
           ], 'slides')}
           ${menu('Go', [['slideshow', 'Go to Slide Show', 'paint'], ['paint-zone', 'Go to Paint Zone', 'slides']])}
-          ${menu('Help', [['help', 'Extended Help'], ['help-tags', 'Turn Help Tags Off'], ['-'], ['preferences', 'Kid Pix Preferences…'], ['about', 'About Kid Pix 3D']])}
+          ${menu('Help', [['help', 'Extended Help'], ['help-tags', 'Turn Help Tags Off'], ['-'], ['about', 'About Kid Pix 3D']])}
           <button type="button" data-action="menu-close" aria-label="Close menus">Close</button>
         </div>
       </nav>
@@ -185,7 +195,6 @@ const studio = $('#studio');
 const canvas = $('#paper-canvas');
 const surface = $('#surface');
 const foreground = $('#foreground').getContext('2d');
-const effects = $('#scene-effects').getContext('2d');
 const status = $('#status');
 const title = $('#picture-title');
 const dialog = framePanel($('#dialog'));
@@ -233,7 +242,26 @@ function positionMenu() {
   menuItems.style.top = `${below ? belowTop : Math.floor(aboveBottom - box.height)}px`;
 }
 
+// The pictures saved most lately, folded out under their own menu item.
+async function toggleRecent(open = $('#recent-pictures').hidden) {
+  const list = $('#recent-pictures');
+  list.previousElementSibling.setAttribute('aria-expanded', String(open));
+  list.hidden = !open;
+  if (!open) return;
+  const recent = await savedWork.list('picture').catch(() => []);
+  list.replaceChildren(...recent.slice(0, 8).map(entry => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.dataset.action = `recent:${entry.id}`;
+    item.textContent = entry.title;
+    return item;
+  }));
+  if (!recent.length) list.textContent = 'No saved pictures yet';
+  positionMenu();
+}
+
 function setMenuOpen(open) {
+  if (!open) toggleRecent(false);
   if (open) {
     menuItems.hidden = false;
     if (menuItems.classList.contains('unscaled-menu')) menuItems.showPopover();
@@ -360,7 +388,22 @@ function showPicker(heading, items, onChoose) {
     control.title = item.name;
     control.append(caption);
     control.onclick = () => { dialog.close(); Promise.resolve(onChoose(item)).catch(() => showStatus('Could not open that item.')); };
-    body.lastElementChild.append(control);
+    if (!item.onRemove) { body.lastElementChild.append(control); continue; }
+    const tile = document.createElement('div');
+    tile.className = 'removable-tile';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.title = `Delete ${item.name}`;
+    remove.setAttribute('aria-label', remove.title);
+    remove.onclick = () => {
+      if (remove.dataset.sure) { tile.remove(); item.onRemove(); return; }
+      remove.dataset.sure = 'true';
+      remove.textContent = 'Delete?';
+      remove.addEventListener('blur', () => { delete remove.dataset.sure; remove.textContent = '×'; }, { once: true });
+    };
+    tile.append(control, remove);
+    body.lastElementChild.append(tile);
   }
   if (!dialog.open) { nativeRollovers?.cancel(); dialog.showModal(); }
 }
@@ -380,6 +423,8 @@ scaleStudio();
 
 const documents = openDocuments();
 const savedWork = createDocumentLibrary({ documents });
+const myMedia = createMyMedia({ documents, onError: () => showStatus('This browser has no room left to keep that for next time.', 5000) });
+myMedia.ready.then(() => { if (libKeys.has(state.tray)) showLibrary(); });
 // Which saved picture the canvas came from; Save writes over it.
 let pictureId = null;
 // Changes since the picture was last saved, opened or begun.
@@ -425,14 +470,16 @@ const scene = createScene($('#objects'), surface, (before, after, ranges) => rem
 const paint = createPaint(canvas, {
   includeForeground: false,
   get pencilPredictionPreview() { return pencilPreview.enabled; },
-  onBigErase: () => clearPicture(),
+  onBigErase: ({ effectIndex }) => firehose.play(effectIndex),
+  listen,
+  ensureFont: name => ensureFace(resolveBundledFace(name)),
   onSelectionChange: () => queueMicrotask(() => {
     if (stickerRequest && stickerRequest.identity !== paint.stickerIdentity) retireSticker();
     updateActionMotion();
   }),
   onChange({ kind, paperSource }) {
     syncPaperSelection(paperSource);
-    if (!['undo', 'redo', 'reset', 'restore'].includes(kind)) remember({ kind: 'paint' });
+    if (!['undo', 'redo', 'reset', 'restore', 'flatten'].includes(kind)) remember({ kind: 'paint' });
     drawForeground();
   },
   onSample(color) {
@@ -454,6 +501,14 @@ const paint = createPaint(canvas, {
   },
   onError(error) { showStatus(error?.message || 'Could not use that image.'); },
 });
+
+createObjectFrame({ layer: $('#object-frame'), scene, onAction(name) {
+  const [control, axis] = name.split(':');
+  if (control === 'flip') scene.flip(axis);
+  else if (control === 'back' || control === 'forward') scene.stepFrame(control === 'back' ? -1 : 1);
+  else if (control === 'delete') doEdit('delete');
+  else commands[{ path: 'path', loop: 'loop-path', play: 'preview-object', pause: 'preview-object' }[control]]();
+} });
 
 function history(direction, fromFace = false) {
   cancelRecordedPathInput();
@@ -483,6 +538,9 @@ function history(direction, fromFace = false) {
     state.sound = direction === 'undo' ? entry.sound : null;
     state.narration = direction === 'undo' ? entry.narration : null;
     state.backdrop = direction === 'undo' ? entry.backdrop : null;
+  } else if (entry.kind === 'flatten') {
+    paint[direction]();
+    scene.restore(entry[direction === 'undo' ? 'before' : 'after'], { history: true });
   } else if (entry.kind === 'background') {
     paint[direction]();
     state.backdrop = entry[direction === 'undo' ? 'before' : 'after'];
@@ -566,13 +624,17 @@ function textStyle() {
   };
 }
 
+// The chosen option, counted across the tray's rows.
+function effectNumber() {
+  return state.effect + state.page * (state.tray === 'bucket' ? 7 : state.tray === 'mixer' ? 6 : 5);
+}
+
 function syncTool() {
   const group = state.tray;
   const tool = state.tools[group];
   const view = trayState(state);
   const { art } = view;
-  const rowWidth = group === 'bucket' ? 7 : group === 'mixer' ? 6 : 5;
-  const effectIndex = state.effect + state.page * rowWidth;
+  const effectIndex = effectNumber();
   const effect = nativeTrays[art] ? optionTitle(art, effectIndex) : view.effect;
   const next = {
     gradient: null,
@@ -581,10 +643,9 @@ function syncTool() {
   };
   if (group === 'draw') Object.assign(next, { tool, variant: state.drawStyle });
   if (group === 'paint') Object.assign(next, {
-    tool, variant: effect?.toLowerCase() || 'realistic',
+    tool, variant: effect?.toLowerCase() || 'realistic', brushText: state.letters,
     mode: tool === 'brush' ? state.alt ? 'wacky' : 'realistic'
       : tool === 'spray' ? state.alt ? 'moving' : 'shapes' : state.alt ? 'hands-free' : 'mouse',
-    ...(tool === 'sound' ? { level: soundMeter ? soundLevel() : 0 } : {}),
   });
   if (group === 'bucket') Object.assign(next, {
     tool: 'bucket', mode: tool === 'gradient' ? 'blend' : tool === 'pattern' ? 'pattern' : 'single',
@@ -596,6 +657,7 @@ function syncTool() {
   if (group === 'mixer') Object.assign(next, { tool: 'mixer', mode: tool, variant: effect });
   if (group === 'stamp') Object.assign(next, { tool: 'stamp', asset: state.stamp?.src, size: state.sizes.stamp * 3 });
   if (group === 'eraser') Object.assign(next, { tool: 'eraser', variant: tool === 'big' ? 'big' : state.eraserShape, mode: effect, size: state.sizes.eraser * 2 });
+  if (group === 'eraser' && tool === 'big') firehose?.prepareEffect(effectIndex);
   if (group === 'text') Object.assign(next, { tool: 'text', size: state.textSize });
   if (group === 'grab' && tool === 'scissors') Object.assign(next, {
     tool, variant: state.selectionStyle, asset: state.cookie ? original(`tools/cutouts/${state.cookie}.png`) : null,
@@ -622,12 +684,15 @@ function syncTool() {
       showStatus('Could not load the selected tool. Select it again to retry.');
     });
   }
-  if (pathPointer === null) scene.chooseMode(state.pickColor ? 'paint' : group === 'text' ? 'text' : group === 'grab' && tool === 'grab' ? 'grab' : 'paint');
+  if (pathPointer === null) scene.chooseMode(state.pickColor ? 'paint' : group === 'text' ? 'text' : holdsObjects(group, tool) ? 'grab' : 'paint');
   canvas.dataset.tool = next.tool;
   canvas.dataset.paintStyle = art;
 }
 
 const libKeys = new Set(['backgrounds', 'stickers', 'toons', 'media', 'stamp']);
+let pressType = 'mouse';
+// The libraries leave the Grab Hand on, so what they add can be moved at once.
+const holdsObjects = (group, tool) => group === 'grab' ? tool === 'grab' : libKeys.has(group) && group !== 'stamp';
 const trayArt = $('#tray-art');
 const library = $('#library-tray');
 const nativeToolMotion = createNativeToolMotion({
@@ -659,9 +724,10 @@ guardStepperInput($('#tray-buttons'), {
 });
 const textRange = createTextRangeKeeper($('#objects'));
 let syncingRead = false;
+const pronunciations = createPronunciations();
 const speech = createSpeechCoordinator(window.speechSynthesis, window.SpeechSynthesisUtterance, () => {
   if (!syncingRead) updateActionMotion();
-});
+}, text => pronunciations.apply(text));
 function readPayload() { return textRange.payload(scene.textReadTarget); }
 function readState() {
   const payload = readPayload();
@@ -846,7 +912,7 @@ const categoryIdentity = createCategoryIdentity();
 function categoryMotionState() {
   const key = libraryKey(), tab = state.libraryTab;
   const categories = libraryCategories(groups, key, tab);
-  const imported = !tab ? importedAssets.get(key) : null;
+  const imported = !tab ? myMedia.get(key) : null;
   return { active: libKeys.has(state.tray) && key !== 'stamps',
     nativeUi: Boolean(nativeUi && libraryManifest?.trays[trayKey(key, tab)]),
     categoryIndex: state.category, categoryCount: categories.length + (imported?.length ? 1 : 0),
@@ -859,6 +925,33 @@ const nativeCategoryMotion = createNativeCategoryMotion({
 
 const trayArrows = createTrayArrows({ layer: $('#tray-arrows') });
 
+const recorder = createSoundRecorder({
+  layer: $('#sound-recorder'),
+  askName: () => askSoundName(`My Sound ${(myMedia.get('sounds')?.length ?? 0) + 1}`),
+  askKeep: () => openPanel({ heading: 'Sounds', width: 560,
+    message: 'Do you want to save your sound?\n\nIf you do not save it, your changes will be lost.',
+    actions: [['Cancel', null, { cancel: true }], ["Don't Save", 'discard', { cancel: true }], ['Save', 'save', { focus: true }]] }),
+  onChange: () => { if (state.tray === 'media') showLibrary(); },
+  onSave(media) {
+    const item = { ...media, id: makeId(), group: 'sounds', mediaType: 'audio', personal: true, thumbnail: original('ui/packs/recorded-sound.webp') };
+    myMedia.add(item);
+    if (state.tray === 'media' && state.media === 'sounds') showMine(item);
+  },
+  onError: () => showDialog('Cannot Record Sound', 'Kid Pix cannot use a microphone. Make sure your computer has one and that this page is allowed to use it, and then try again.', [['OK']]),
+});
+// These go somewhere the recording tray is not.
+const leavesRecorder = action => /^(tray|library-tab|category-step|import-\w+|slideshow|quit)(:|$)/.test(action) || action === 'edit:paste';
+
+// Opens "My Sounds" and the like at something just added.
+function showMine(item) {
+  const entries = myMedia.get(item.group);
+  state.libraryTab = null;
+  state.category = libraryCategories(groups, item.group, null).length;
+  state.libraryPage = Math.floor(entries.indexOf(item) / (libraryManifest?.trays[item.group]?.slots.length || 6));
+  state.selectedAsset = item;
+  showLibrary();
+}
+
 function libraryKey() {
   if (state.tray === 'stamp') return 'stamps';
   if (state.tray === 'media') return state.media;
@@ -870,7 +963,7 @@ function showLibrary() {
   nativeCategoryMotion.beforeRender();
   const key = libraryKey();
   const categories = [...libraryCategories(groups, key, state.libraryTab)];
-  const added = importedAssets.get(key);
+  const added = myMedia.get(key);
   if (added?.length && !state.libraryTab) categories.push({ name: 'My ' + key[0].toUpperCase() + key.slice(1), items: added });
   const category = categories[state.category] ?? categories[0];
   const items = category?.items ?? [];
@@ -878,21 +971,21 @@ function showLibrary() {
   const count = nativeTray?.slots.length || 6;
   const pages = Math.max(1, Math.ceil(items.length / count));
   state.libraryPage = Math.min(state.libraryPage, pages - 1);
-  const row = items.slice(state.libraryPage * count, state.libraryPage * count + count);
+  const row = recorder.open ? [] : items.slice(state.libraryPage * count, state.libraryPage * count + count);
   library.visibleItems = row;
   library.categories = categories;
   library.pages = pages;
   // Something is always chosen, starting with the first picture.
   if (!state.selectedAsset && row.length) {
     [state.selectedAsset] = row;
-    state.assetPicked = false;
+    setAssetPicked(false);
     if (key === 'stamps') [state.stamp] = row;
   }
-  trayArrows.update({ action: 'lib-page', rows: nativeTray ? pages : 1 });
+  trayArrows.update({ action: 'lib-page', rows: nativeTray && !recorder.open ? pages : 1 });
   if (nativeTray) {
-    showOriginalLibrary(library, libraryManifest, nativeTray, {
+    showOriginalLibrary(library, libraryManifest, recorder.open ? { ...nativeTray, controls: {}, selectedName: null } : nativeTray, {
       categories, key, categoryIndex: state.category, page: state.libraryPage, pages, row,
-      selected: state.selectedAsset, stampSize: state.sizes.stamp, tab: state.libraryTab, status: catalogStatus,
+      selected: state.selectedAsset, stampSize: state.sizes.stamp, tab: state.libraryTab, status: recorder.open ? '' : catalogStatus,
     });
     nativeStampMotion.update(stampMotionState());
     nativeCategoryMotion.update(categoryMotionState());
@@ -1154,33 +1247,39 @@ function coordinates(event) {
   };
 }
 
-function soundLevel() {
-  if (!soundMeter) return 0;
-  const buffer = new Uint8Array(soundMeter.fftSize);
-  soundMeter.getByteTimeDomainData(buffer);
-  return Math.sqrt(buffer.reduce((sum, value) => sum + ((value - 128) / 128) ** 2, 0) / buffer.length);
+// Listens the way the program did: a fresh look about every 186 ms.
+function listen() {
+  if (!soundInput) return null;
+  const now = performance.now();
+  if (!soundInput.heard || now - soundInput.heardAt >= HEARING_MS) {
+    soundInput.meter.getFloatTimeDomainData(soundInput.buffer);
+    soundInput.heard = measureSound(latestWindow(soundInput.buffer, soundInput.context.sampleRate));
+    soundInput.heardAt = now;
+  }
+  return soundInput.heard;
 }
 
 async function enableMicrophone() {
-  if (soundInput || !navigator.mediaDevices?.getUserMedia) return;
+  if (soundInput) return;
   const request = ++micRequest;
+  let stream, context;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (request !== micRequest) { stream.getTracks().forEach(track => track.stop()); return; }
-    const context = new AudioContext();
-    await context.resume();
-    if (request !== micRequest) { stream.getTracks().forEach(track => track.stop()); context.close(); return; }
-    soundMeter = context.createAnalyser();
-    soundMeter.fftSize = 256;
-    context.createMediaStreamSource(stream).connect(soundMeter);
-    soundInput = { context, stream };
-    const refresh = () => {
-      if (!soundInput) return;
-      if (state.tray === 'paint' && state.tools.paint === 'sound') paint.setOptions({ level: soundLevel() });
-      requestAnimationFrame(refresh);
-    };
-    refresh();
-  } catch { showStatus('Allow microphone access to paint with sound.'); }
+    // Voice processing would remove the very sounds a brush should follow.
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false } });
+    if (request === micRequest) {
+      context = new AudioContext();
+      await context.resume();
+    }
+  } catch { if (request === micRequest) showStatus('Allow microphone access to paint with sound.'); }
+  if (request !== micRequest || !context) {
+    stream?.getTracks().forEach(track => track.stop());
+    context?.close().catch(() => {});
+    return;
+  }
+  const meter = context.createAnalyser();
+  meter.fftSize = 8192;
+  context.createMediaStreamSource(stream).connect(meter);
+  soundInput = { context, stream, meter, buffer: new Float32Array(meter.fftSize) };
 }
 
 function stopMicrophone() {
@@ -1189,7 +1288,6 @@ function stopMicrophone() {
   soundInput.stream.getTracks().forEach(track => track.stop());
   soundInput.context.close().catch(() => {});
   soundInput = null;
-  soundMeter = null;
 }
 
 async function loadedImage(source) {
@@ -1204,6 +1302,28 @@ async function drawLayers(context, layers, right = false) {
   for (const [index, layer] of layers.entries()) {
     context.drawImage(media[index], layer.x, layer.y, layer.width, layer.height);
   }
+}
+
+// An imported movie lands at its own size, which only the file knows.
+function movieSize(item) {
+  if (item.width || item.recorded) return item;
+  const probe = document.createElement('video');
+  probe.preload = 'metadata';
+  probe.muted = true;
+  return new Promise(resolve => {
+    const done = () => resolve(probe.videoWidth ? { ...item, width: probe.videoWidth, height: probe.videoHeight } : item);
+    probe.addEventListener('loadedmetadata', done, { once: true });
+    probe.addEventListener('error', done, { once: true });
+    setTimeout(done, 4000);
+    probe.src = item.src;
+  });
+}
+
+// Picked with a finger, a sticker waits for a tap on the page, even over
+// something that is already there.
+function setAssetPicked(picked) {
+  state.assetPicked = picked;
+  $('#objects').classList.toggle('placing', picked && pressType !== 'mouse');
 }
 
 async function applyAsset(item, point) {
@@ -1245,8 +1365,9 @@ async function applyAsset(item, point) {
       soundPreview = new Audio(item.src);
       soundPreview.play().catch(() => showStatus('Use Play Picture to hear the sound.'));
     } else {
-      if (item.group !== 'frames' || !scene.frameMovie(item)) scene.addAsset(item, point);
-      selectTray('grab');
+      if (!holdsObjects(state.tray, state.tools[state.tray])) selectTray('grab');
+      setAssetPicked(false);
+      if (item.group !== 'frames' || !scene.frameMovie(item)) scene.addAsset(item.personal && item.mediaType === 'video' ? await movieSize(item) : item, point);
     }
   } catch { showStatus(`Could not load ${item.name}.`); }
 }
@@ -1289,9 +1410,10 @@ attachLibraryDrag({
 // With a sticker, animation or movie picked, a tap on the page puts it there.
 // Backgrounds replace the drawing, so they still need a drag or double-tap.
 let tapPlaces = false;
-let pressType = 'mouse';
 app.addEventListener('pointerdown', event => {
   pressType = event.pointerType;
+  // A press on bare canvas lets go of whatever was selected.
+  if (event.target === canvas) scene.deselect();
   tapPlaces = event.target === canvas && !paperOpen && $('#palette').hidden && !state.pickColor && !state.playing && pathPointer === null;
 }, { capture: true });
 canvas.addEventListener('click', event => {
@@ -1300,27 +1422,24 @@ canvas.addEventListener('click', event => {
 });
 
 canvas.addEventListener('pointerdown', event => {
-  if (pathPointer === 'pending' && scene.pathStart(event)) {
+  if (pathPointer !== 'pending') return;
+  event.stopImmediatePropagation();
+  if (scene.pathStart(event)) {
     pathPointer = event.pointerId;
     canvas.setPointerCapture(event.pointerId);
-    event.stopImmediatePropagation();
-  }
+  // A press anywhere else leaves Path Animation Mode.
+  } else if (event.button === 0) cancelRecordedPathInput();
 }, { capture: true });
 canvas.addEventListener('pointermove', event => {
-  if (pathPointer !== event.pointerId || !scene.pathMove(event)) return;
-  const point = coordinates(event);
-  effects.fillStyle = '#237ed1';
-  effects.fillRect(point.x - 2, point.y - 2, 4, 4);
+  if (pathPointer === event.pointerId) scene.pathMove(event);
 }, { capture: true });
 function endPath(event) {
   if (pathPointer !== event.pointerId) return;
   pathPointer = null;
-  const added = event.type === 'pointerup' && scene.pathEnd(event);
-  if (event.type !== 'pointerup') scene.cancelPath();
+  if (event.type === 'pointerup') scene.pathEnd(event);
+  else scene.cancelPath();
   if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-  effects.clearRect(0, 0, canvas.width, canvas.height);
   syncTool();
-  showStatus(added ? 'Path added. Press Play Picture to see it move.' : '');
 }
 canvas.addEventListener('pointerup', endPath, { capture: true });
 canvas.addEventListener('pointercancel', endPath, { capture: true });
@@ -1331,7 +1450,6 @@ function cancelRecordedPathInput() {
   if (pointerId === 'pending') {
     pathPointer = null;
     scene.cancelPath();
-    effects.clearRect(0, 0, canvas.width, canvas.height);
     syncTool();
   } else endPath({ type: 'pointercancel', pointerId });
 }
@@ -1441,6 +1559,7 @@ async function prepareRaster() {
   scene.flushText();
   const snapshot = scene.snapshot(), identity = rasterIdentity();
   await ensureTextFonts(snapshot);
+  await scene.mediaReady();
   const valid = () => identity === rasterIdentity();
   if (!valid()) throw new Error('Picture changed while preparing fonts. Try again.');
   assertTextFontsReady(snapshot);
@@ -1719,6 +1838,10 @@ function syncPreferences() {
   soundEngine().muted = !preferences.values.toolSounds;
   help.wait();
   $('#menu-items [data-action="help-tags"]').textContent = `Turn Help Tags ${preferences.values.helpTags ? 'Off' : 'On'}`;
+  scene.spelling = preferences.values.spelling;
+  const spelling = $('#menu-items [data-action="spelling"]');
+  spelling.setAttribute('role', 'menuitemcheckbox');
+  spelling.setAttribute('aria-checked', String(preferences.values.spelling));
 }
 syncPreferences();
 
@@ -1749,8 +1872,66 @@ async function savePicture({ as = false } = {}) {
   showStatus(`${name} is saved in My Pictures.`);
 }
 
+const flattenNames = { text: 'text box', stickers: 'sticker or animation', movies: 'movie' };
+async function flattenObjects(group) {
+  scene.flushText();
+  if (!scene.flattenable(group, 'all').length) { showStatus(`There is no ${flattenNames[group]} to flatten.`); return; }
+  const which = await askFlatten();
+  if (!which) return;
+  const ids = scene.flattenable(group, which);
+  if (!ids.length) { showStatus(`Select a ${flattenNames[group]} first.`); return; }
+  const valid = await prepareRaster();
+  if (!valid()) return;
+  let before;
+  paint.flatten(context => { before = scene.flatten(ids, context); });
+  remember({ kind: 'flatten', before, after: scene.snapshot() });
+  drawForeground();
+}
+
+// Templates join the Idea Machine and always open as a new picture.
+async function saveTemplate() {
+  const name = await askName('Save As Template', title.value || 'My Template');
+  if (!name) return;
+  const existing = (await savedWork.list('template')).find(entry => entry.title === name);
+  const write = () => rasterCommand(async () => {
+    const preview = createComposite().toDataURL(), picture = { ...project(), title: name };
+    await savedWork.save({ id: existing?.id ?? null, kind: 'template', title: name, preview: await thumbnailOf(preview), data: { preview, picture } });
+    keepStorage();
+    showStatus(`${name} is in the Idea Machine.`);
+  });
+  if (existing) showDialog('Replace Template', `You already have a template named "${name}". Do you want to replace it?`, [['Cancel'], ['Replace', write]]);
+  else write();
+}
+
+async function openSaved(id) {
+  const saved = await savedWork.read(id);
+  if (!saved) { showStatus('Could not open that picture.'); return; }
+  await restoreProject(saved.picture);
+  pictureId = id;
+}
+
+function puffAway() {
+  const target = scene.frameTarget;
+  if (!target) return;
+  const puff = document.createElement('div');
+  puff.className = 'object-puff';
+  puff.style.left = `${target.x + target.width / 2}px`;
+  puff.style.top = `${target.y + target.height / 2}px`;
+  puff.style.backgroundImage = `url("${original('ui/packs/puff.webp')}")`;
+  puff.addEventListener('animationend', () => puff.remove());
+  surface.append(puff);
+}
+
 function doEdit(command) {
+  // In Path Animation Mode, Delete takes the path away and leaves the object.
+  if (command === 'delete' && scene.mode === 'path') {
+    cancelRecordedPathInput();
+    scene.removePath();
+    return;
+  }
   if (['cut', 'delete', 'paste'].includes(command)) cancelRecordedPathInput();
+  if (command === 'delete' && !(state.tray === 'grab' && state.tools.grab === 'scissors')) puffAway();
+  if (command === 'paste' && scene.actionState.paste && !holdsObjects(state.tray, state.tools[state.tray]) && !(state.tray === 'grab')) selectTray('grab');
   if (state.tray === 'grab' && state.tools.grab === 'scissors') {
     if (['cut', 'copy', 'paste'].includes(command)) paint[command]();
   } else scene.edit(command);
@@ -1758,7 +1939,7 @@ function doEdit(command) {
 
 const saveFailed = error => showStatus(`Could not save the picture: ${error?.message || 'there is no space left'}.`, 5000);
 // Menus and shortcuts mean the zone on screen.
-const slideActions = { undo: 'slide-undo', redo: 'slide-redo', new: 'slide-new', open: 'slide-find', save: 'slide-save', print: 'slide-print',
+const slideActions = { undo: 'slide-undo', redo: 'slide-redo', new: 'slide-new', open: 'slide-find', save: 'slide-save', 'save-as': 'slide-save-as', print: 'slide-print',
   'edit:cut': 'slide-cut', 'edit:copy': 'slide-copy', 'edit:paste': 'slide-paste' };
 // Asks what the original asks before a picture is replaced.
 function saveFirst(before, next) {
@@ -1812,21 +1993,29 @@ const commands = {
       }]]);
       return;
     }
-    const saved = await savedWork.read(answer.entry.id);
-    if (!saved) { showStatus('Could not open that picture.'); return; }
-    await restoreProject(saved.picture);
-    pictureId = answer.entry.id;
+    await openSaved(answer.entry.id);
   }),
+  'save-template': () => saveTemplate().catch(saveFailed),
   ideas: () => saveFirst('opening an Idea Machine picture', async () => {
     const generation = pictureGeneration;
     try {
       const response = await fetch(original('ideas/index.json'));
       if (!response.ok) throw new Error();
       const ideas = await response.json();
+      const templates = await savedWork.list('template').catch(() => []);
       if (generation !== pictureGeneration || firehose.busy) return;
-      showPicker('Idea Machine', ideas.map(idea => ({
+      showPicker('Idea Machine', [...templates.map(entry => ({
+        name: entry.title, thumbnail: entry.preview, template: entry.id, onRemove: () => savedWork.remove(entry.id),
+      })), ...ideas.map(idea => ({
         ...idea, image: original(`ideas/${idea.image}`), thumbnail: original(`ideas/${idea.thumbnail}`),
-      })), async idea => {
+      }))], async idea => {
+        if (idea.template) {
+          const saved = await savedWork.read(idea.template);
+          if (!saved) throw new Error('Missing template');
+          await restoreProject(saved.picture);
+          unsaved = true;
+          return;
+        }
         freshPicture();
         title.value = idea.name;
         if (!await paint.setBackground(idea.image) || generation !== pictureGeneration) return;
@@ -1834,20 +2023,16 @@ const commands = {
       });
     } catch { showStatus('The Idea Machine library is unavailable.'); }
   }),
-  'record-video': () => recordMedia('video', applyAsset),
-  'record-sound': () => recordMedia('audio', media => {
-    const item = { ...media, id: makeId(), personal: true };
-    const entries = importedAssets.get('sounds') ?? [];
-    entries.push(item);
-    importedAssets.set('sounds', entries);
-    if (state.tray === 'media' && state.media === 'sounds') {
-      state.category = groups.sounds?.length ?? 0;
-      state.libraryPage = Math.floor((entries.length - 1) / (libraryManifest?.trays.sounds.slots.length || 6));
-      state.selectedAsset = item;
-      showLibrary();
-    }
-    applyAsset(item);
-  }),
+  // Its size and place are the original's: small, in the lower left.
+  'record-video': async () => {
+    soundPreview?.pause();
+    const generation = pictureGeneration, movie = await askVideo();
+    if (movie && generation === pictureGeneration) await applyAsset({ ...movie, recorded: true }, { x: 230, y: 369 });
+  },
+  'record-sound': () => {
+    soundPreview?.pause();
+    recorder.start();
+  },
   'import-image': () => importFile('image'),
   'import-background': () => importFile('background'),
   'import-sound': () => importFile('sound'),
@@ -1860,17 +2045,42 @@ const commands = {
     soundPreview?.pause();
     stopTracks(picturePlayers);
   },
-  'delete-imported': () => {
-    const key = libraryKey();
-    const entries = importedAssets.get(key);
-    if (!entries) return;
-    const index = entries.findIndex(item => item.id === state.selectedAsset?.id);
-    if (index < 0) return;
-    entries.splice(index, 1);
-    state.selectedAsset = null;
-    if (!entries.length) state.category = 0;
-    showLibrary();
+  'movie-frame': async () => {
+    if (!groups.frames?.length) { showStatus('The frames are unavailable.'); return; }
+    if (!scene.hasMovie()) { showStatus('Add a movie to your picture first.'); return; }
+    const generation = pictureGeneration, frame = await askFrame(groups.frames);
+    if (frame && generation === pictureGeneration) await applyAsset(frame);
   },
+  // Takes the chosen movie off the page, or one of your own out of the tray.
+  'delete-movie': () => {
+    if (scene.selectedKind() === 'video') doEdit('delete');
+    else commands['delete-imported']();
+  },
+  'delete-imported': () => {
+    const item = myMedia.get(libraryKey())?.find(entry => entry.id === state.selectedAsset?.id);
+    if (!item) return;
+    const kind = { sounds: 'sound', movies: 'movie' }[item.group] ?? 'picture';
+    showDialog(`Delete ${kind[0].toUpperCase()}${kind.slice(1)}`, `Are you sure you want to delete the selected ${kind}? This operation cannot be undone.`, [['Cancel'], ['Delete', () => {
+      soundPreview?.pause();
+      state.selectedAsset = null;
+      if (!myMedia.remove(item).length) state.category = 0;
+      showLibrary();
+    }]]);
+  },
+  letters: async () => {
+    const answer = await askLetters(state.letters ?? '');
+    if (answer) { state.letters = answer.text; syncTool(); }
+  },
+  pronounce: () => askPronunciation({
+    say(text) {
+      if (!text.trim()) return;
+      speech.retire();
+      speech.submit('Pronounce', [{ text, voiceURI: state.voice || '', exact: true }]);
+    },
+    teach: (word, sound) => pronunciations.teach(word, sound),
+  }).then(() => speech.retire('Pronounce')),
+  'select-text': () => { scene.selectAllText(); },
+  spelling: () => preferences.set({ spelling: !preferences.values.spelling }),
   export: () => rasterCommand(() => savePng(`${title.value || 'Kid Pix'}.png`, createComposite())),
   print: () => rasterCommand(() => window.print()),
   stereo: exportStereo,
@@ -1907,10 +2117,10 @@ const commands = {
     showStatus(result === null ? 'Draw an animation path first.' : result ? 'Loop Path on' : 'Loop Path off');
   },
   path: () => {
+    if (pathPointer !== null) { cancelRecordedPathInput(); return; }
     if (!scene.beginPath()) { showStatus('Select an object with the Grab Hand first.'); return; }
     pathPointer = 'pending';
     syncTool();
-    showStatus('Draw a path for the selected object.');
   },
   bold: () => chooseTextStyle({ bold: !state.bold }),
   italic: () => chooseTextStyle({ italic: !state.italic }),
@@ -2001,9 +2211,13 @@ async function activate(action) {
   retireSticker();
   retireFontChoice();
   if (firehose?.busy) { nativeToolTabMotion?.completeActivation(); nativeCommandMotion?.cancel(); return; }
+  if (recorder.open && leavesRecorder(action) && !await recorder.close()) { nativeToolTabMotion?.completeActivation(); nativeCommandMotion?.cancel(); return; }
   const [id, value] = action.split(':');
   const group = state.tray;
-  if (id === 'tray') { if (!nativeLibraryMotion?.ownsCue(action) && !nativeToolTabMotion?.ownsCue(action)) playUiSound(libKeys.has(value) && value !== 'stamp' ? 1000 : 1002); stopMicrophone(); selectTray(value); nativeToolTabMotion?.completeActivation(); }
+  if (id === 'recorder') { recorder.press(value); return; }
+  if (id === 'flatten') { flattenObjects(value).catch(error => showStatus(`Could not flatten that: ${error.message}`)); return; }
+  if (id === 'recent') { saveFirst('opening another one', () => openSaved(value).catch(() => showStatus('Could not open that picture.'))); return; }
+  if (id === 'tray') { if (!nativeLibraryMotion?.ownsCue(action) && !nativeToolTabMotion?.ownsCue(action)) playUiSound(libKeys.has(value) && value !== 'stamp' ? 1000 : 1002); stopMicrophone(); selectTray(value); if (value === 'paint' && state.tools.paint === 'sound') enableMicrophone(); nativeToolTabMotion?.completeActivation(); }
   else if (id === 'tool') {
     if (value === 'spray') paint.resetNativeSpray();
     state.tools[group] = value;
@@ -2075,7 +2289,7 @@ app.addEventListener('click', event => {
     const item = library.visibleItems?.[Number(assetButton.dataset.asset)];
     if (item) {
       state.selectedAsset = item;
-      state.assetPicked = true;
+      setAssetPicked(true);
       highlightLibraryItem(library, item);
       if (state.tray === 'stamp' || event.detail === 0) applyAsset(item);
       else if (!placementHinted && pressType !== 'mouse' && ['stickers', 'toons', 'movies'].includes(item.group)) {
@@ -2087,14 +2301,20 @@ app.addEventListener('click', event => {
   }
   const control = event.target.closest('[data-action]');
   if (control) {
-    if (control.closest('#menu-items')) {
-      setMenuOpen(false);
-    }
+    if (control.dataset.action === 'recent') { toggleRecent(); return; }
+    if (control.closest('#menu-items')) setMenuOpen(false);
     if (control.dataset.action === 'clear' && control.closest('#hit-layer')) firehose.play();
     else activate(control.dataset.action);
   } else if (!event.target.closest('#palette')) openPalette(false);
 });
 
+// "Click your picture or double-click the eraser option" (guide, page 28).
+document.addEventListener('dblclick', event => {
+  if (state.tray !== 'eraser' || state.tools.eraser !== 'big') return;
+  // The first click redrew the tray, so look at what's there now.
+  const option = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-action^="effect:"]');
+  if (option) firehose.play(effectNumber());
+});
 library.addEventListener('dblclick', event => {
   const control = event.target.closest('[data-asset]');
   const item = library.visibleItems?.[Number(control?.dataset.asset)];
@@ -2106,6 +2326,7 @@ app.addEventListener('change', async event => {
   const generation = pictureGeneration;
   const target = event.target;
   if (target.id === 'category' || target.id === 'media-category') {
+    if (recorder.open && !await recorder.close()) { target.value = String(state.category); return; }
     if (target.id === 'media-category') state.media = target.value;
     state.category = target.id === 'category' ? Number(target.value) : 0;
     state.libraryPage = 0;
@@ -2163,19 +2384,12 @@ app.addEventListener('change', async event => {
       const group = `${importKind}s`;
       const item = {
         id: makeId(), name: file.name, group, src, personal: true,
-        thumbnail: importKind === 'background' ? src : null,
+        thumbnail: importKind === 'background' ? src : importKind === 'sound' ? original('ui/packs/imported-sound.webp') : await posterOf(src),
         mediaType: { sound: 'audio', movie: 'video', background: 'image' }[importKind],
       };
-      const entries = importedAssets.get(group) ?? [];
-      entries.push(item);
-      importedAssets.set(group, entries);
+      myMedia.add(item);
       state.selectedAsset = item;
-      if (libKeys.has(state.tray) && libraryKey() === group) {
-        state.libraryTab = null;
-        state.category = libraryCategories(groups, group, null).length;
-        state.libraryPage = Math.floor((entries.length - 1) / (libraryManifest?.trays[group]?.slots.length || 6));
-        showLibrary();
-      }
+      if (libKeys.has(state.tray) && libraryKey() === group) showMine(item);
       await applyAsset(item);
     } catch { showStatus('Could not open that file.'); }
   }
@@ -2186,6 +2400,14 @@ app.addEventListener('pointerdown', event => {
   if (paperOpen && !event.target.closest('#paper-picker, [data-action="paper"]')) openPaper(false);
 }, { capture: true });
 canvas.addEventListener('pointerleave', () => { if (state.pickColor) drawSwatch(state.color); });
+// These still work while a text box or the title has the keys.
+const typingShortcuts = new Set(['s', 'o', 'n', 'p', 'l', ',', '/']);
+function shortcutFor(event) {
+  const key = event.code === 'KeyS' ? 's' : event.key.toLowerCase();
+  if (event.shiftKey) return { z: 'redo', s: event.altKey ? 'save-template' : 'save-as', a: 'flipbook', o: slideRoom.open ? 'slide-load' : null }[key];
+  return { z: 'undo', y: 'redo', s: 'save', o: 'open', n: 'new', p: 'print', l: 'enlarge', a: 'select-text', ',': 'preferences', '/': 'help-tags',
+    c: 'edit:copy', x: 'edit:cut', v: 'edit:paste' }[key];
+}
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     if (state.pickColor) {
@@ -2204,29 +2426,34 @@ document.addEventListener('keydown', event => {
     showStatus('');
     return;
   }
-  if (event.target.matches('input,textarea,select') || event.target.isContentEditable || document.querySelector('dialog[open]')) return;
+  if (document.querySelector('dialog[open]')) return;
+  const typing = event.target.matches('input,textarea,select') || event.target.isContentEditable;
+  if (typing && !((event.metaKey || event.ctrlKey) && typingShortcuts.has(event.key.toLowerCase()))) return;
   if (slideRoom.keydown(event)) return;
   if (['Enter', 'Return'].includes(event.key) && libKeys.has(state.tray) && state.tray !== 'stamp' && !event.target.closest('button') && state.selectedAsset) {
     event.preventDefault();
     applyAsset(state.selectedAsset);
     return;
   }
-  if (event.metaKey || event.ctrlKey) {
-    const key = event.key.toLowerCase();
-    const shortcuts = { z: event.shiftKey ? 'redo' : 'undo', y: 'redo', s: 'save', o: 'open', n: 'new', p: 'print', l: 'enlarge', ',': 'preferences', c: 'edit:copy', x: 'edit:cut', v: 'edit:paste' };
-    if (shortcuts[key]) {
+  const far = event.shiftKey || event.ctrlKey ? 10 : 1;
+  const arrow = { ArrowLeft: [-far, 0], ArrowRight: [far, 0], ArrowUp: [0, -far], ArrowDown: [0, far] }[event.key];
+  if (arrow && !event.metaKey && scene.mode === 'grab' && scene.hasSelection()) {
+    event.preventDefault();
+    scene.nudge(...arrow);
+  } else if (event.metaKey || event.ctrlKey) {
+    const command = shortcutFor(event);
+    if (command) {
       event.preventDefault();
-      activate(shortcuts[key]);
+      activate(command);
     }
-  } else if (state.tray === 'grab' && scene.hasSelection()) {
+  } else if (['grab', 'path'].includes(scene.mode) && scene.hasSelection()) {
     if (['Delete', 'Backspace'].includes(event.key)) {
       event.preventDefault();
-      cancelRecordedPathInput();
-      scene.edit('delete');
+      doEdit('delete');
+    } else if (event.key === 'Tab' && scene.navigation.canStep && !event.target.closest('button')) {
+      event.preventDefault();
+      scene.stepSelection(event.shiftKey ? -1 : 1, scene.navigation.identity);
     }
-    const shift = event.shiftKey ? 10 : 1;
-    const arrows = { ArrowLeft: [-shift, 0], ArrowRight: [shift, 0], ArrowUp: [0, -shift], ArrowDown: [0, shift] };
-    if (arrows[event.key]) { event.preventDefault(); scene.nudge(...arrows[event.key]); }
   }
 });
 

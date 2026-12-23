@@ -191,7 +191,8 @@ test('held arrows cancel outside, pointercancel, blur, keyboard repeat and targe
   await control(page,'font-size-step:1').focus(); await page.keyboard.down('Space');
   await page.evaluate(()=>window.dispatchEvent(new Event('blur'))); await page.keyboard.up('Space');
   await expect(page.locator('#font-size')).toHaveValue('72');
-  await page.locator('#paper-canvas').click({position:{x:420,y:320}}); await page.locator('.object-text').last().fill('Other');
+  // Clear of the first box, which grows taller in some engines.
+  await page.locator('#paper-canvas').click({position:{x:460,y:430}}); await page.locator('.object-text').last().fill('Other');
   await control(page,'font-size-step:1').hover(); await page.mouse.down();
   await page.locator('.object-text').first().focus(); await page.mouse.up();
   await expect(page.locator('.object-text').first()).toHaveCSS('font-size','72px');

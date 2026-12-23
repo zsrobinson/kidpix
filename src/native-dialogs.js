@@ -326,6 +326,57 @@ export async function askName(title, value, { maxLength = 55 } = {}) {
   });
 }
 
+// Text, stickers and animations, or movies become part of the picture itself.
+export function askFlatten() {
+  return openArt('flatten', 8000, 'What should be flattened?', ui => {
+    ui.button(CANCEL, 'Cancel', () => ui.close(null));
+    const selected = ui.button(1600, 'Selected', () => ui.close('selected'));
+    ui.button(1601, 'All', () => ui.close('all'));
+    selected.element.setAttribute('autofocus', '');
+    return () => ui.close('selected');
+  });
+}
+
+export function askLetters(value) {
+  return openArt('alphabet-text', 8200, 'Alphabet Text', ui => {
+    const field = make('textarea', 'pack-input pack-letters');
+    Object.assign(field, { value, maxLength: 255, spellcheck: false, ariaLabel: 'Letters for the Letters brush' });
+    field.style.cssText = rectStyle([365, 316, 317, 58]);
+    field.setAttribute('autofocus', '');
+    ui.stage.append(field);
+    return withButtons(ui, () => ui.close({ text: field.value }));
+  });
+}
+
+// Stays open while words are taught; `say` speaks and `teach` remembers.
+export function askPronunciation({ say, teach }) {
+  return openArt('pronounce', 6500, 'Say It This Way', ui => {
+    const word = ui.input([275, 339, 209, 24], { maxLength: 60, ariaLabel: 'Original word' });
+    const sound = ui.input([275, 444, 209, 24], { maxLength: 60, ariaLabel: 'Pronounce as' });
+    word.setAttribute('autofocus', '');
+    ui.button(1802, 'Original', () => say(word.value));
+    ui.button(1803, 'Pronounce', () => say(sound.value));
+    const enter = () => {
+      if (!word.value.trim()) { word.focus(); return; }
+      teach(word.value, sound.value);
+      word.value = sound.value = '';
+      word.focus();
+    };
+    ui.button(1801, 'Enter', enter);
+    ui.button(CANCEL, 'Done', () => ui.close(null));
+    return enter;
+  });
+}
+
+export function askSoundName(value) {
+  return openArt('sound-name', 7200, 'Give your sound a name', ui => {
+    ui.actor([7210]).show(7210);
+    const field = ui.input([308, 278, 240, 24], { value, maxLength: 55, ariaLabel: 'Sound name' });
+    field.setAttribute('autofocus', '');
+    return withButtons(ui, () => { const name = field.value.trim(); if (name) ui.close(name); else field.focus(); });
+  });
+}
+
 const art = name => original(`ui/packs/${name}.webp`);
 export const framePanel = element => frameElement(element, art('panel'), 110, 100);
 export const framePill = element => frameElement(element, art('pill'), 24);
@@ -403,6 +454,52 @@ export function askDocument({ heading, entries, empty, action, other, remove }) 
       ...other ? [[other, () => ({ other: true })]] : [],
       [action, () => chosen && { entry: chosen }],
     ],
+  });
+}
+
+// Video Frames: tabs of frames, one of which goes around the movie.
+export function askFrame(categories) {
+  let chosen = null, ui = null;
+  const tabs = make('div', 'frame-tabs'), grid = make('div', 'document-list frame-list');
+  tabs.setAttribute('role', 'tablist');
+  grid.setAttribute('role', 'listbox');
+  function open(category) {
+    for (const tab of tabs.children) tab.setAttribute('aria-selected', String(tab.textContent === category.name));
+    grid.setAttribute('aria-label', category.name);
+    choose(null);
+    grid.replaceChildren(...category.items.map(item => {
+      const tile = make('button', 'document-tile'), picture = make('img');
+      tile.type = 'button';
+      tile.title = item.name;
+      tile.setAttribute('role', 'option');
+      tile.setAttribute('aria-selected', 'false');
+      picture.alt = '';
+      picture.src = item.thumbnail;
+      tile.append(picture, make('span', '', item.name));
+      tile.addEventListener('click', () => choose(item, tile));
+      tile.addEventListener('dblclick', () => ui.close(item));
+      return tile;
+    }));
+    grid.scrollTop = 0;
+  }
+  function choose(item, tile) {
+    chosen = item;
+    for (const other of grid.children) other.setAttribute('aria-selected', String(other === tile));
+    if (ui?.actions) ui.actions.at(-1).disabled = !item;
+  }
+  for (const category of categories) {
+    const tab = make('button', 'frame-tab', category.name);
+    tab.type = 'button';
+    tab.setAttribute('role', 'tab');
+    tab.addEventListener('click', () => open(category));
+    tabs.append(tab);
+  }
+  const body = make('div', 'frame-choice');
+  body.append(tabs, grid);
+  return openPanel({
+    heading: 'Video Frames', width: 640, height: 500,
+    content(shell) { ui = shell; shell.onReady = () => open(categories[0]); return body; },
+    actions: [['Cancel', null, { cancel: true }], ['Add', () => chosen]],
   });
 }
 

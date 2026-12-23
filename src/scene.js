@@ -4,6 +4,7 @@ import { createTextClipboard } from './text-clipboard.js';
 import { editorText } from './editor-text.js';
 import { interactionOwner, onInteractionInactive } from './interaction-owner.js';
 import { makeId } from './id.js';
+import { frameAtTime, loadFilm } from './film.js';
 
 const sceneWidth = 720;
 const sceneHeight = 542;
@@ -19,27 +20,48 @@ function frameOpening(object) {
   };
 }
 
+// The original counts a path as closed when it ends this near its start.
+const closedPath = 10;
+const videoStep = 1 / 30;
+
 function pathPosition(object, elapsed) {
   const path = object.path;
   if (!path?.length) return null;
   const duration = object.pathDuration || 3300;
   const segment = Math.floor(elapsed / duration);
-  const closed = Math.hypot(path[0].x - path.at(-1).x, path[0].y - path.at(-1).y) < 16;
+  const closed = Math.hypot(path[0].x - path.at(-1).x, path[0].y - path.at(-1).y) < closedPath;
   const progress = !object.pathLoop ? Math.min(1, elapsed / duration)
     : !closed && segment % 2 ? 1 - elapsed % duration / duration : elapsed % duration / duration;
-  const index = progress * (path.length - 1);
+  // A path keeps the speed it was drawn at; older pictures have even steps.
+  const end = path.at(-1).t;
+  let index = progress * (path.length - 1);
+  if (end) {
+    const time = progress * end;
+    const next = path.findIndex(point => point.t > time);
+    index = next < 0 ? path.length - 1 : next - 1 + (time - path[next - 1].t) / (path[next].t - path[next - 1].t);
+  }
   const left = path[Math.floor(index)];
   const right = path[Math.ceil(index)];
   const ratio = index % 1;
   return { x: left.x + (right.x - left.x) * ratio, y: left.y + (right.y - left.y) * ratio };
 }
 
-// The size a library item takes when it lands on the page.
+// A path runs through the object's centre, so it goes wherever the object goes.
+function place(object, box) {
+  const dx = box.x + box.width / 2 - object.x - object.width / 2;
+  const dy = box.y + box.height / 2 - object.y - object.height / 2;
+  Object.assign(object, box);
+  if (object.path && (dx || dy)) object.path = object.path.map(point => ({ ...point, x: point.x + dx, y: point.y + dy }));
+}
+
+// The size an item takes when it lands on the page. As in the original, that
+// is its own size, made smaller only to fit; library movies are 200 by 150.
 export function placedSize(asset) {
-  if (asset.group === 'frames' || asset.group === 'backgrounds') return { width: sceneWidth, height: sceneHeight };
-  const aspect = (asset.width || 120) / (asset.height || 120);
-  const width = clamp(asset.width || 144, 54, 290);
-  return { width, height: clamp(width / aspect, 35, 310) };
+  if (asset.group === 'backgrounds' || asset.group === 'frames') return { width: sceneWidth, height: sceneHeight };
+  const video = asset.mediaType === 'video';
+  const width = asset.width || (video ? 200 : 144), height = asset.height || (video ? 150 : 144);
+  const scale = Math.min(1, (sceneWidth - (video ? 44 : 0)) / width, (sceneHeight - (video ? 44 : 0)) / height);
+  return { width: width * scale, height: height * scale };
 }
 
 export function createScene(root, surface, onChange) {
@@ -72,10 +94,14 @@ export function createScene(root, surface, onChange) {
   const preparedStickers = new WeakMap();
   let drag = null;
   let path = null;
-  let pathStarted = 0;
-  const previews = new Set();
+  let pathStarted = 0, pathHold = null;
+  const previews = new Map();
+  let api = null;
   let readRevision = 0, readIdentity;
-  const notify = () => { sceneRevision++; root.dispatchEvent(new Event('scenechange')); };
+  let spelling = true;
+  let live = null;
+  const showFrame = () => api?.onFrame?.();
+  const notify = () => { sceneRevision++; root.dispatchEvent(new Event('scenechange')); showFrame(); };
 
   const current = () => objects.find(object => object.id === selected);
   const snapshot = () => structuredClone(objects);
@@ -134,12 +160,11 @@ export function createScene(root, surface, onChange) {
       return true;
     },
   });
-  const coordinates = event => {
+  const coordinates = (event, inside = true) => {
     const bounds = surface.getBoundingClientRect();
-    return {
-      x: clamp((event.clientX - bounds.left) * sceneWidth / bounds.width, 0, sceneWidth),
-      y: clamp((event.clientY - bounds.top) * sceneHeight / bounds.height, 0, sceneHeight),
-    };
+    const x = (event.clientX - bounds.left) * sceneWidth / bounds.width;
+    const y = (event.clientY - bounds.top) * sceneHeight / bounds.height;
+    return inside ? { x: clamp(x, 0, sceneWidth), y: clamp(y, 0, sceneHeight) } : { x, y };
   };
 
   // Browser navigation follows the current serialized array, not a native
@@ -192,95 +217,264 @@ export function createScene(root, surface, onChange) {
     for (const node of root.children) {
       const active = node.dataset.object === selected;
       node.classList.toggle('is-selected', active);
-      node.querySelector('.resize-object')?.remove();
-      if (active) {
-        const handle = root.ownerDocument.createElement('div');
-        handle.className = 'resize-object'; node.append(handle);
-      }
     }
     notify();
     return true;
   }
 
+  const nodeFor = id => [...root.children].find(node => node.dataset.object === id);
+  const setBox = (node, { x, y, width, height }) => Object.assign(node.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
+
+  // A text box grows to hold its words.
+  function fitText(object, editor = editorFor(object.id)) {
+    const height = editor?.scrollHeight ?? 0;
+    if (height <= object.height) return;
+    place(object, { x: object.x, y: object.y, width: object.width, height: Math.min(height, sceneHeight * 2) });
+    editor.parentNode.style.height = `${object.height}px`;
+  }
+
+  function textNode(object) {
+    const node = document.createElement('div');
+    const text = document.createElement('div');
+    const editorEpoch = documentEpoch;
+    text.className = 'object-text';
+    text.style.cssText = `font-family:${object.font};font-size:${object.size}px;color:${object.color};font-weight:${object.bold ? 'bold' : 'normal'};font-style:${object.italic ? 'italic' : 'normal'};text-decoration:${object.underline ? 'underline' : 'none'};text-align:${object.align || 'left'}`;
+    text.textContent = object.text;
+    node.append(text);
+    if (mode !== 'text' || playing) return node;
+    text.contentEditable = 'plaintext-only';
+    text.setAttribute('aria-label', 'Picture text');
+    text.spellcheck = spelling;
+    text.addEventListener('focus', () => {
+      before ??= snapshot();
+      navigationRevision++;
+      selected = object.id;
+      beforeRange = textClipboard.target();
+      for (const other of root.children) other.classList.toggle('is-selected', other === node);
+      showFrame();
+    });
+    text.addEventListener('beforeinput', () => {
+      before ??= snapshot();
+      if (before.find(item => item.id === object.id)?.text === object.text) beforeRange = textClipboard.target();
+    });
+    text.addEventListener('input', () => {
+      before ??= snapshot();
+      object.text = editorText(text).text;
+      typingOwner = { object, editor: text, epoch: editorEpoch };
+      textRevision++; navigationRevision++;
+      fitText(object, text);
+      notify();
+    });
+    text.addEventListener('blur', () => {
+      if (before) {
+        const prior = before.find(item => item.id === object.id);
+        if (!prior && !object.text.trim()) {
+          objects = objects.filter(item => item !== object);
+          if (selected === object.id) selected = null;
+          node.remove();
+          showFrame();
+        } else if (prior?.text !== object.text) flushText();
+      }
+      before = null; beforeRange = null; typingOwner = null;
+    });
+    return node;
+  }
+
+  // What each picture, animation or movie node is showing now.
+  const views = new WeakMap();
+  // Drawing time, which stops while the picture is suspended.
+  let clock = 0, clockAt = 0, playedFrom = 0;
+  const running = object => playing || previews.has(object.id);
+  function seek(media, time) {
+    const go = () => { if (Math.abs(media.currentTime - time) > .001) media.currentTime = time; };
+    if (media.readyState >= 1) go(); else media.addEventListener('loadedmetadata', go, { once: true });
+  }
+  function swap(view, media, type) {
+    media.style.cssText = view.style;
+    view.media.replaceWith(media);
+    view.media = media;
+    view.type = type;
+  }
+  function picture(source, object) {
+    const media = document.createElement('img');
+    media.src = source;
+    media.alt = object.name ?? '';
+    media.draggable = false;
+    return media;
+  }
+
+  function mediaNode(object, node) {
+    const { kind, src, thumbnail, animation, name, frame } = object;
+    const key = JSON.stringify([kind, src, thumbnail, animation, name, frame, frame && [object.width, object.height], frame && running(object)]);
+    if (node && views.get(node)?.key === key) return node;
+    node = document.createElement('div');
+    const media = picture(kind === 'video' ? thumbnail ?? '' : src, object);
+    const view = { key, type: 'still', media, style: kind === 'video' ? 'object-fit:contain' : '' };
+    media.style.cssText = view.style;
+    views.set(node, view);
+    node.append(media);
+    const opening = frameOpening(object);
+    if (opening) {
+      view.style = `position:absolute;left:${opening.x}px;top:${opening.y}px;width:${opening.width}px;height:${opening.height}px;object-fit:cover`;
+      media.style.cssText = view.style;
+      const around = picture(running(object) && frame.animation ? frame.animation : frame.src, { name: frame.name });
+      around.className = 'object-frame';
+      node.append(around);
+    }
+    return node;
+  }
+
+  // Films start and stop on the frame that is showing. One that cannot be
+  // read as frames still plays, as a picture the browser moves by itself.
+  function showFilm(view, object) {
+    const moving = running(object), once = previews.get(object.id)?.once && !playing;
+    if (view.moving !== moving) {
+      view.moving = moving;
+      view.from = clock - (view.film?.frames[object.still ?? 0]?.start ?? 0);
+      if (!view.film) view.pending = true;
+    }
+    view.loading ??= loadFilm(object.animation).then(film => { view.film = film; }, () => { view.failed = true; }).then(() => {
+      if (view.pending) { view.pending = false; view.from = clock - (view.film?.frames[object.still ?? 0]?.start ?? 0); }
+      return stepFilm(view, objects.find(item => item.id === object.id));
+    });
+    view.once = once;
+    if (view.failed || view.film) stepFilm(view, object);
+  }
+  function stepFilm(view, object) {
+    if (!object) return;
+    if (view.failed) {
+      if (view.type === 'film') swap(view, picture(object.src, object), 'still');
+      const source = running(object) ? object.animation : object.src;
+      if (view.media.src !== new URL(source, document.baseURI).href) view.media.src = source;
+      if (view.once && clock - view.from >= 3300) endPreview(object);
+      return;
+    }
+    if (!view.wants) return;
+    const { film } = view;
+    if (view.once && running(object) && clock - view.from >= film.duration) { endPreview(object); return; }
+    const index = running(object) ? frameAtTime(film, clock - view.from) : Math.min(object.still ?? 0, film.frames.length - 1);
+    if (view.painting) return view.painting;
+    if (view.index === index) {
+      if (view.type !== 'film') swap(view, view.canvas, 'film');
+      return;
+    }
+    const canvas = view.film === view.canvasFilm ? view.canvas : film.canvas();
+    Object.assign(view, { canvas, canvasFilm: film });
+    view.painting = film.paint(canvas, index).then(() => {
+      Object.assign(view, { index, painting: null });
+      if (view.type !== 'film' && view.wants) swap(view, canvas, 'film');
+      const now = objects.find(item => item.id === object.id);
+      if (now && !running(now)) return stepFilm(view, now);
+    }, () => { Object.assign(view, { failed: true, painting: null }); return stepFilm(view, object); });
+    if (running(object)) film.ahead(index);
+    return view.painting;
+  }
+  function endPreview(object) {
+    previews.delete(object.id);
+    render();
+  }
+
+  function showMedia(node, object) {
+    const view = views.get(node), moving = running(object);
+    view.media.style.transform = object.flipX || object.flipY ? `scale(${object.flipX ? -1 : 1}, ${object.flipY ? -1 : 1})` : '';
+    view.style = view.media.style.cssText;
+    if (object.kind === 'video') {
+      const type = moving || object.time != null || !object.thumbnail ? 'video' : 'still';
+      if (view.type !== type) {
+        if (type === 'video') {
+          const media = document.createElement('video');
+          media.src = object.src;
+          media.playsInline = true;
+          media.preload = 'auto';
+          media.addEventListener('ended', () => { if (!playing && previews.has(object.id)) endPreview(object); });
+          swap(view, media, type);
+          if (object.time) seek(media, object.time);
+        } else {
+          view.media.pause();
+          swap(view, picture(object.thumbnail, object), type);
+        }
+      }
+      if (type !== 'video') return;
+      const { media } = view;
+      media.loop = playing || !previews.get(object.id)?.once;
+      media.muted = false;
+      if (moving) {
+        if (suspended) suspendedVideos.add(media);
+        if (!view.moving) media.play().catch(() => {});
+      } else if (view.moving || media.readyState >= 1) {
+        media.pause();
+        seek(media, object.time ?? 0);
+      }
+      view.moving = moving;
+      return;
+    }
+    if (!object.animation) return;
+    view.wants = moving || object.still != null;
+    if (view.wants) showFilm(view, object);
+    else {
+      view.moving = false;
+      if (view.type === 'film') swap(view, picture(object.src, object), 'still');
+      else if (view.failed) stepFilm(Object.assign(view, { once: false }), object);
+    }
+  }
+
   function render() {
     textRevision++;
-    root.replaceChildren();
+    // Pictures stay where they are: building them again would load them again.
+    const kept = new Map();
+    for (const node of [...root.children]) {
+      if (suspended || !views.has(node)) node.remove();
+      else if (!kept.has(node.dataset.object)) kept.set(node.dataset.object, node);
+    }
+    let after = null;
+    const shown = new Set();
     for (const object of objects) {
-      const node = document.createElement('div');
+      const old = kept.get(object.id);
+      kept.delete(object.id);
+      const node = object.kind === 'text' ? textNode(object) : mediaNode(object, old);
+      shown.add(node);
       node.className = 'scene-object';
       node.dataset.object = object.id;
-      node.style.cssText = `left:${object.x}px;top:${object.y}px;width:${object.width}px;height:${object.height}px`;
+      if (live?.id === object.id) setBox(node, { ...object, ...live }); else setBox(node, object);
       if (!playing && ['grab', 'text'].includes(mode)) node.classList.add('is-selectable');
       if (!playing && ['grab', 'text', 'path'].includes(mode) && selected === object.id) node.classList.add('is-selected');
-      const previewing = playing || previews.has(object.id);
-      if (object.kind === 'text') {
-        const text = document.createElement('div');
-        const editorEpoch = documentEpoch;
-        text.className = 'object-text';
-        text.style.cssText = `font-family:${object.font};font-size:${object.size}px;color:${object.color};font-weight:${object.bold ? 'bold' : 'normal'};font-style:${object.italic ? 'italic' : 'normal'};text-decoration:${object.underline ? 'underline' : 'none'};text-align:${object.align || 'left'}`;
-        text.textContent = object.text;
-        if (mode === 'text' && !playing) {
-          text.contentEditable = 'plaintext-only';
-          text.setAttribute('aria-label', 'Picture text');
-          text.spellcheck = true;
-          text.addEventListener('focus', () => {
-            before ??= snapshot();
-            navigationRevision++;
-            selected = object.id;
-            beforeRange = textClipboard.target();
-          });
-          text.addEventListener('beforeinput', () => {
-            before ??= snapshot();
-            if (before.find(item => item.id === object.id)?.text === object.text) beforeRange = textClipboard.target();
-          });
-          text.addEventListener('input', () => { before ??= snapshot(); object.text = editorText(text).text; typingOwner = { object, editor: text, epoch: editorEpoch }; textRevision++; navigationRevision++; notify(); });
-          text.addEventListener('blur', () => {
-            if (before) {
-              const prior = before.find(item => item.id === object.id);
-              if (!prior && !object.text.trim()) {
-                objects = objects.filter(item => item !== object);
-                if (selected === object.id) selected = null;
-                node.remove();
-              } else if (prior?.text !== object.text) flushText();
-            }
-            before = null; beforeRange = null; typingOwner = null;
-          });
-        }
-        node.append(text);
-      } else {
-        const media = document.createElement(object.kind === 'video' && (previewing || !object.thumbnail) ? 'video' : 'img');
-        if (media instanceof HTMLVideoElement) {
-          if (suspended) suspendedVideos.add(media);
-          media.src = object.src;
-          media.loop = true;
-          media.muted = false;
-          media.playsInline = true;
-          if (previewing) media.play().catch(() => {});
-        } else {
-          media.src = object.kind === 'video' ? object.thumbnail : (previewing && object.animation ? object.animation : object.src);
-          media.alt = object.name ?? '';
-          media.draggable = false;
-        }
-        node.append(media);
-        const opening = frameOpening(object);
-        if (opening) {
-          media.style.cssText = `position:absolute;left:${opening.x}px;top:${opening.y}px;width:${opening.width}px;height:${opening.height}px;object-fit:cover`;
-          const frame = document.createElement('img');
-          frame.className = 'object-frame';
-          frame.src = previewing && object.frame.animation ? object.frame.animation : object.frame.src;
-          frame.alt = object.frame.name;
-          frame.draggable = false;
-          node.append(frame);
-        }
-      }
-      if (node.classList.contains('is-selected') && mode !== 'path') {
-        const handle = document.createElement('div');
-        handle.className = 'resize-object';
-        node.append(handle);
-      }
-      root.append(node);
+      const next = after ? after.nextSibling : root.firstChild;
+      if (next !== node) root.insertBefore(node, next);
+      if (object.kind !== 'text') showMedia(node, object);
+      after = node;
     }
+    for (const node of [...root.children]) if (!shown.has(node)) {
+      node.querySelector('video')?.pause();
+      node.remove();
+    }
+    keepTime();
     notify();
+  }
+
+  // One clock moves paths and animations, and rests when nothing moves.
+  const moves = object => object.animation && running(object) || playing && object.path?.length;
+  function keepTime() {
+    if (animation || disposed || !objects.some(moves)) return;
+    clockAt = performance.now();
+    animation = requestAnimationFrame(tick);
+  }
+  function tick(now) {
+    animation = null;
+    if (disposed) return;
+    if (!suspended) clock += Math.max(0, now - clockAt);
+    clockAt = now;
+    if (!suspended) for (const node of [...root.children]) {
+      const object = objects.find(item => item.id === node.dataset.object);
+      if (!object) continue;
+      const view = views.get(node);
+      if (view && object.animation && running(object) && (view.film || view.failed)) stepFilm(view, object);
+      const point = playing && pathPosition(object, clock - playedFrom);
+      if (point) {
+        node.style.left = `${point.x - object.width / 2}px`;
+        node.style.top = `${point.y - object.height / 2}px`;
+      }
+    }
+    if (!animation && objects.some(moves)) animation = requestAnimationFrame(tick);
   }
 
   function add(object) {
@@ -293,43 +487,60 @@ export function createScene(root, surface, onChange) {
     return prior;
   }
 
+  function startDrag(event, object, corner = null) {
+    if (event.button !== 0 || drag || !object || playing || !inputOwner.claim(event, root)) return;
+    event.preventDefault();
+    if (mode === 'grab') selected = object.id;
+    // A box nobody has typed in yet is not part of the picture's history.
+    const fresh = before && !object.text?.trim() && !before.some(item => item.id === object.id);
+    if (!fresh) flushText();
+    navigationRevision++;
+    const { x, y, width, height } = object;
+    drag = { pointer: event.pointerId, origin: coordinates(event, false), object, corner, x, y, width, height, prior: fresh ? null : snapshot() };
+    root.setPointerCapture(event.pointerId);
+    if (mode === 'grab') render();
+  }
+
   root.addEventListener('pointerdown', event => {
     if (event.button !== 0 || drag || event.target.isContentEditable) return;
     const node = event.target.closest('[data-object]');
     if (!node || playing || !['grab', 'text'].includes(mode)) return;
-    if (!inputOwner.claim(event, root)) return;
-    event.preventDefault();
     const object = objects.find(item => item.id === node.dataset.object);
-    selected = object.id;
-    navigationRevision++;
-    drag = {
-      pointer: event.pointerId, origin: coordinates(event), object,
-      x: object.x, y: object.y, width: object.width, height: object.height,
-      resize: event.target.classList.contains('resize-object'), prior: snapshot(),
-    };
-    root.setPointerCapture(event.pointerId);
-    render();
+    if (mode === 'grab') { startDrag(event, object); return; }
+    if (object?.kind !== 'text') return;
+    // Past the last line a press still puts the caret in the box.
+    event.preventDefault();
+    const { length } = object.text;
+    selectionAt(object.id, { anchor: length, focus: length });
   }, inputOptions);
 
   root.addEventListener('pointermove', event => {
     if (drag?.pointer !== event.pointerId) return;
     if (!(event.buttons & 1)) { finishDrag(event); return; }
-    const point = coordinates(event);
+    const point = coordinates(event, false);
     const dx = point.x - drag.origin.x;
     const dy = point.y - drag.origin.y;
-    if (drag.resize) {
-      drag.object.width = clamp(drag.width + dx, 16, sceneWidth * 2);
-      drag.object.height = event.shiftKey ? drag.object.width * drag.height / drag.width
-        : clamp(drag.height + dy, 16, sceneHeight * 2);
-    } else {
-      drag.object.x = clamp(drag.x + dx, -drag.object.width + 10, sceneWidth - 10);
-      drag.object.y = clamp(drag.y + dy, -drag.object.height + 10, sceneHeight - 10);
-    }
+    const { object, corner } = drag;
+    if (corner) {
+      const west = corner.includes('w'), north = corner.includes('n');
+      const least = object.kind === 'text' ? object.size : 16;
+      let width = clamp(drag.width + (west ? -dx : dx), least, sceneWidth * 2);
+      let height = clamp(drag.height + (north ? -dy : dy), 16, sceneHeight * 2);
+      if (event.shiftKey) {
+        const scale = Math.max(width / drag.width, height / drag.height);
+        width = drag.width * scale;
+        height = drag.height * scale;
+      }
+      place(object, { x: west ? drag.x + drag.width - width : drag.x, y: north ? drag.y + drag.height - height : drag.y, width, height });
+    } else place(object, {
+      x: clamp(drag.x + dx, -object.width + 10, sceneWidth - 10),
+      y: clamp(drag.y + dy, -object.height + 10, sceneHeight - 10), width: object.width, height: object.height,
+    });
     // Rebuilding every object per move reloads its artwork and flickers on iPad.
-    const { object } = drag;
-    const node = [...root.children].find(item => item.dataset.object === object.id);
-    if (!node || drag.resize && object.frame) { render(); return; }
-    Object.assign(node.style, { left: `${object.x}px`, top: `${object.y}px`, width: `${object.width}px`, height: `${object.height}px` });
+    const node = nodeFor(object.id);
+    if (!node || corner && object.frame) { render(); return; }
+    setBox(node, object);
+    if (corner && object.kind === 'text') fitText(object);
     textRevision++;
     notify();
   }, inputOptions);
@@ -339,7 +550,7 @@ export function createScene(root, surface, onChange) {
     const prior = drag.prior;
     drag = null; navigationRevision++;
     inputOwner.release(root, event.pointerId);
-    if (JSON.stringify(prior) !== JSON.stringify(objects)) changed(prior);
+    if (prior && JSON.stringify(prior) !== JSON.stringify(objects)) changed(prior);
   }
 
   root.addEventListener('pointerup', finishDrag, inputOptions);
@@ -351,17 +562,78 @@ export function createScene(root, surface, onChange) {
   }
   onInteractionInactive(root, finishInactive, listeners.signal);
 
+  // Resting frames are kept with the picture but are not steps to undo.
+  const touched = () => root.dispatchEvent(new Event('input'));
+
   function cancelPath() {
     const pointer = pathPointer;
     pathPointer = null;
     pathTarget = null;
     path = null;
+    live = null;
     if (pointer !== null) inputOwner.release(surface, pointer);
     mode = 'grab';
     render();
   }
 
-  return {
+  api = {
+    // Called whenever what the edit frame shows may have changed.
+    onFrame: null,
+    get mode() { return mode; },
+    // The box, path and controls of the selected object, while it can be edited.
+    get frameTarget() {
+      const object = current();
+      if (!object || playing || disposed || !['grab', 'text', 'path'].includes(mode) || mode === 'text' && object.kind !== 'text') return null;
+      const { width, height, kind } = object;
+      return { x: object.x, y: object.y, ...live, width, height, kind, mode, recording: Boolean(path),
+        animated: Boolean(object.animation) || kind === 'video', playing: previews.has(object.id), loop: Boolean(object.pathLoop),
+        path: path ?? (mode !== 'text' && object.path?.length ? object.path : null) };
+    },
+    startDrag(event, corner) { startDrag(event, current(), corner); },
+    deselect() {
+      if (!selected || mode !== 'grab') return;
+      selected = null; navigationRevision++;
+      render();
+    },
+    flip(axis) {
+      const object = current();
+      if (!object || object.kind !== 'image') return;
+      const prior = snapshot();
+      navigationRevision++;
+      const key = axis === 'x' ? 'flipX' : 'flipY';
+      if (object[key]) delete object[key]; else object[key] = true;
+      render();
+      changed(prior);
+    },
+    // Stops on the next or previous frame of an animation or movie.
+    set spelling(value) {
+      spelling = value;
+      for (const text of root.querySelectorAll('.object-text')) text.spellcheck = value;
+    },
+    async stepFrame(direction) {
+      const object = current();
+      if (!object) return;
+      if (previews.has(object.id)) this.togglePreview();
+      if (object.kind === 'video') {
+        const media = nodeFor(object.id)?.querySelector('video');
+        const length = Number.isFinite(media?.duration) ? media.duration : Infinity;
+        object.time = clamp((object.time ?? 0) + direction * videoStep, 0, Math.max(0, length - videoStep));
+      } else {
+        const film = await loadFilm(object.animation).catch(() => null);
+        if (!film || !objects.includes(object)) return;
+        const count = film.frames.length;
+        object.still = ((object.still ?? 0) + direction + count) % count;
+      }
+      render();
+      touched();
+    },
+    // Resolves when every picture in the scene has the frame it should show.
+    async mediaReady() {
+      await Promise.all([...root.children].map(async node => {
+        const view = views.get(node);
+        if (view?.wants) { await view.loading; await view.painting; }
+      }));
+    },
     textClipboard, flushText, stepSelection,
     get navigation() {
       const identity = navigationIdentity();
@@ -407,7 +679,7 @@ export function createScene(root, surface, onChange) {
           sceneRevision = prior.sceneRevision; readRevision = prior.readRevision;
           selected = prior.selected;
           previews.clear();
-          prior.previews.forEach(id => previews.add(id));
+          prior.previews.forEach(([id, preview]) => previews.set(id, preview));
           root.replaceChildren(...prior.nodes);
         },
         release,
@@ -450,18 +722,14 @@ export function createScene(root, surface, onChange) {
       const prior = add({
         kind: asset.mediaType === 'video' || /\.(mp4|webm|mov)$/i.test(asset.src) ? 'video' : 'image',
         src: asset.src, thumbnail: asset.thumbnail, animation: asset.animation, rightSrc: asset.rightSrc, name: asset.name,
+        ...asset.rightAnimation && { rightAnimation: asset.rightAnimation },
         x: full ? 0 : point.x - width / 2, y: full ? 0 : point.y - height / 2, width, height,
       });
       changed(prior);
+      // A new animation or movie shows itself once.
       if (asset.animation || current()?.kind === 'video') {
-        const id = current().id;
-        previews.add(id);
+        previews.set(current().id, { once: true });
         render();
-        if (asset.animation) setTimeout(() => {
-          if (!previews.delete(id) || playing) return;
-          const preview = root.querySelector(`[data-object="${id}"] img`);
-          if (preview) preview.src = asset.src;
-        }, 3300);
       }
     },
     addText(point, style) {
@@ -505,6 +773,7 @@ export function createScene(root, surface, onChange) {
         Object.assign(editor.style, { fontFamily: object.font, fontSize: `${object.size}px`,
           fontWeight: object.bold ? 'bold' : 'normal', fontStyle: object.italic ? 'italic' : 'normal',
           textDecoration: object.underline ? 'underline' : 'none', textAlign: object.align || 'left', color: object.color });
+        fitText(object, editor);
         styleRequest++;
         changed(prior, range ? { before: range, after: range } : undefined);
         notify();
@@ -519,6 +788,8 @@ export function createScene(root, surface, onChange) {
       navigationRevision++;
       Object.assign(object, style);
       render();
+      fitText(object);
+      showFrame();
       changed(prior);
     },
     edit(command) {
@@ -527,7 +798,9 @@ export function createScene(root, surface, onChange) {
       const prior = snapshot();
       navigationRevision++;
       if (command === 'paste' && clipboard) {
-        add({ ...clipboard, x: clipboard.x + 12, y: clipboard.y + 12 });
+        const copy = structuredClone(clipboard);
+        place(copy, { x: copy.x + 12, y: copy.y + 12, width: copy.width, height: copy.height });
+        add(copy);
       } else if (object) {
         const index = objects.indexOf(object);
         if (command === 'copy' || command === 'cut') clipboard = structuredClone(object);
@@ -549,8 +822,7 @@ export function createScene(root, surface, onChange) {
       if (!object) return;
       const prior = snapshot();
       navigationRevision++;
-      object.x += x;
-      object.y += y;
+      place(object, { x: object.x + x, y: object.y + y, width: object.width, height: object.height });
       render();
       changed(prior);
     },
@@ -562,11 +834,18 @@ export function createScene(root, surface, onChange) {
       }
     },
     hasSelection: () => Boolean(current()),
+    hasMovie: () => objects.some(object => object.kind === 'video'),
+    selectedKind: () => current()?.kind ?? null,
     togglePreview() {
       const object = current();
       if (!object || (!object.animation && object.kind !== 'video')) return null;
-      if (previews.has(object.id)) previews.delete(object.id);
-      else previews.add(object.id);
+      if (previews.has(object.id)) {
+        const view = views.get(nodeFor(object.id));
+        if (object.kind === 'video') object.time = view?.type === 'video' ? view.media.currentTime : object.time;
+        else if (view?.film) object.still = frameAtTime(view.film, clock - view.from);
+        previews.delete(object.id);
+        touched();
+      } else previews.set(object.id, {});
       render();
       return previews.has(object.id);
     },
@@ -576,6 +855,7 @@ export function createScene(root, surface, onChange) {
       const prior = snapshot();
       object.pathLoop = !object.pathLoop;
       changed(prior);
+      showFrame();
       return object.pathLoop;
     },
     frameMovie(asset) {
@@ -584,10 +864,15 @@ export function createScene(root, surface, onChange) {
       if (!movie) return false;
       const prior = snapshot();
       navigationRevision++;
-      movie.frame = {
-        src: asset.src, rightSrc: asset.rightSrc, animation: asset.animation, name: asset.name,
-        width: asset.width || sceneWidth, height: asset.height || sceneHeight, opening: asset.opening,
-      };
+      const width = asset.width || sceneWidth, height = asset.height || sceneHeight;
+      const inside = frameOpening(movie) ?? { x: 0, y: 0, width: movie.width, height: movie.height };
+      movie.frame = { src: asset.src, rightSrc: asset.rightSrc, animation: asset.animation, name: asset.name, width, height, opening: asset.opening };
+      // The frame goes around the movie at its own size, wholly on the page.
+      const { opening } = asset;
+      place(movie, {
+        x: clamp(movie.x + inside.x + inside.width / 2 - opening.x - opening.width / 2, 0, sceneWidth - width),
+        y: clamp(movie.y + inside.y + inside.height / 2 - opening.y - opening.height / 2, 0, sceneHeight - height), width, height,
+      });
       selected = movie.id;
       render();
       changed(prior);
@@ -598,7 +883,7 @@ export function createScene(root, surface, onChange) {
       if (object?.kind !== 'video') return false;
       const prior = snapshot();
       navigationRevision++;
-      Object.assign(object, { x: 0, y: 0, width: sceneWidth, height: sceneHeight });
+      place(object, { x: 0, y: 0, width: sceneWidth, height: sceneHeight });
       objects.splice(objects.indexOf(object), 1);
       objects.unshift(object);
       render();
@@ -606,64 +891,78 @@ export function createScene(root, surface, onChange) {
       return true;
     },
     beginPath() {
-      if (!current()) return false;
+      if (!current() || playing) return false;
       mode = 'path'; navigationRevision++;
       render();
       return true;
     },
+    removePath() {
+      const object = current();
+      if (!object?.path) return false;
+      const prior = snapshot();
+      navigationRevision++;
+      delete object.path; delete object.pathDuration; delete object.pathLoop;
+      render();
+      changed(prior);
+      return true;
+    },
+    // The path is drawn by carrying the object along it, held where it was taken.
     pathStart(event) {
-      if (event.button !== 0 || path || mode !== 'path' || !current() || !inputOwner.claim(event, surface)) return false;
+      const object = current(), point = coordinates(event, false);
+      const slack = event.pointerType === 'mouse' ? 0 : 12;
+      if (event.button !== 0 || path || mode !== 'path' || !object
+        || point.x < object.x - slack || point.x > object.x + object.width + slack
+        || point.y < object.y - slack || point.y > object.y + object.height + slack
+        || !inputOwner.claim(event, surface)) return false;
       pathPointer = event.pointerId;
-      pathTarget = current();
+      pathTarget = object;
       pathStarted = event.timeStamp;
-      path = [coordinates(event)];
+      const x = object.x + object.width / 2, y = object.y + object.height / 2;
+      pathHold = { x: x - point.x, y: y - point.y };
+      path = [{ x, y, t: 0 }];
+      showFrame();
       return true;
     },
     pathMove(event) {
       if (!path || event.pointerId !== pathPointer) return false;
       if (current() !== pathTarget) { cancelPath(); return false; }
-      const point = coordinates(event);
-      const last = path.at(-1);
-      if (Math.hypot(last.x - point.x, last.y - point.y) > 5) path.push(point);
+      const at = coordinates(event, false), last = path.at(-1), t = Math.max(last.t, event.timeStamp - pathStarted);
+      const point = { x: clamp(at.x + pathHold.x, 0, sceneWidth), y: clamp(at.y + pathHold.y, 0, sceneHeight), t };
+      if (Math.hypot(last.x - point.x, last.y - point.y) > 2) {
+        // Resting on the way is part of the path too.
+        if (t - last.t > 80) path.push({ ...last, t: t - 16 });
+        path.push(point);
+      }
+      const { id, width, height } = pathTarget;
+      live = { id, x: point.x - width / 2, y: point.y - height / 2 };
+      const node = nodeFor(id);
+      if (node) setBox(node, { ...live, width, height });
+      showFrame();
       return true;
     },
     pathEnd(event) {
       if (!path || event.pointerId !== pathPointer) return false;
       const object = current();
       if (object !== pathTarget) { cancelPath(); return false; }
+      const drawn = path;
+      this.pathMove(event);
+      const moved = drawn.some(point => Math.hypot(point.x - drawn[0].x, point.y - drawn[0].y) > 5);
+      if (!moved) { cancelPath(); return false; }
       const prior = snapshot();
-      path.push(coordinates(event));
-      const moved = path.some(point => Math.hypot(point.x - path[0].x, point.y - path[0].y) > 5);
-      if (moved) {
-        object.path = path;
-        object.pathDuration = clamp(event.timeStamp - pathStarted, 650, 15000);
-      }
+      object.path = drawn;
+      object.pathDuration = clamp(drawn.at(-1).t, 650, 60000);
       cancelPath();
-      if (moved) changed(prior);
-      return moved;
+      changed(prior);
+      return true;
     },
     cancelPath,
     setPlaying(next) {
       playing = next; navigationRevision++;
-      if (!next) previews.clear();
+      previews.clear();
       cancelAnimationFrame(animation);
+      animation = null;
+      playedFrom = clock;
       render();
-      if (!next) return;
-      let start = performance.now();
-      let previous = start;
-      function tick(now) {
-        if (suspended) start += now - previous;
-        previous = now;
-        if (!suspended) for (const object of objects) {
-          const point = pathPosition(object, now - start);
-          if (!point) continue;
-          const node = root.querySelector(`[data-object="${object.id}"]`);
-          node.style.left = `${point.x - object.width / 2}px`;
-          node.style.top = `${point.y - object.height / 2}px`;
-        }
-        animation = requestAnimationFrame(tick);
-      }
-      animation = requestAnimationFrame(tick);
     },
     speechPayloads() {
       return objects.filter(item => item.kind === 'text' && item.text.trim())
@@ -677,9 +976,14 @@ export function createScene(root, surface, onChange) {
     },
     async rightEyeImages() {
       const sources = objects.flatMap(object => [
-        [object.id, object.rightSrc], [`frame:${object.id}`, object.frame?.rightSrc],
+        [object.id, object.rightSrc, object], [`frame:${object.id}`, object.frame?.rightSrc],
       ]).filter(([, url]) => url);
-      const entries = await Promise.all(sources.map(async ([id, url]) => {
+      const entries = await Promise.all(sources.map(async ([id, url, object]) => {
+        if (object?.still && object.rightAnimation) {
+          const film = await loadFilm(object.rightAnimation), still = film.canvas();
+          await film.paint(still, Math.min(object.still, film.frames.length - 1));
+          return [id, still];
+        }
         const image = new Image();
         image.src = url;
         await image.decode();
@@ -688,10 +992,32 @@ export function createScene(root, surface, onChange) {
       return new Map(entries);
     },
     assertFontsReady() { assertTextFontsReady(objects); },
-    draw(context, rightEye = null) {
+    // Text; stickers and animations; or movies: the selected one, or them all.
+    flattenable(group, which) {
+      const kind = { text: 'text', stickers: 'image', movies: 'video' }[group];
+      return objects.filter(object => object.kind === kind && (which === 'all' || object.id === selected)).map(object => object.id);
+    },
+    // Draws those objects and lets go of them. Returns the page as it was.
+    flatten(ids, context) {
+      flushText();
+      const prior = snapshot();
+      api.draw(context, null, ids);
+      objects = objects.filter(object => !ids.includes(object.id));
+      if (ids.includes(selected)) selected = null;
+      navigationRevision++;
+      render();
+      return prior;
+    },
+    selectAllText() {
+      const object = current();
+      if (object?.kind !== 'text' || mode !== 'text') return false;
+      return selectionAt(object.id, { anchor: 0, focus: object.text.length });
+    },
+    draw(context, rightEye = null, only = null) {
       assertTextFontsReady(objects);
       for (const node of root.children) {
         const saved = objects.find(item => item.id === node.dataset.object);
+        if (only && !only.includes(saved?.id)) continue;
         const object = { ...saved, x: parseFloat(node.style.left), y: parseFloat(node.style.top) };
         if (object.kind === 'text') {
           context.save();
@@ -720,14 +1046,17 @@ export function createScene(root, surface, onChange) {
           continue;
         }
         const media = rightEye?.get(object.id) ?? node.firstChild;
-        const width = media.naturalWidth || media.videoWidth;
-        const height = media.naturalHeight || media.videoHeight;
+        const canvas = media instanceof HTMLCanvasElement;
+        const width = canvas ? media.width : media.naturalWidth || media.videoWidth;
+        const height = canvas ? media.height : media.naturalHeight || media.videoHeight;
         const opening = frameOpening(object);
         const box = opening ?? { x: 0, y: 0, width: object.width, height: object.height };
         if (width && height && (!(media instanceof HTMLVideoElement) || media.readyState >= 2)) {
-          const scale = opening ? Math.max(box.width / width, box.height / height) : Math.min(box.width / width, box.height / height);
-          const w = width * scale;
-          const h = height * scale;
+          // Pictures stretch with their box; movies keep their shape in it.
+          const scale = (opening ? Math.max : Math.min)(box.width / width, box.height / height);
+          const stretch = object.kind === 'image' && !opening;
+          const w = stretch ? box.width : width * scale;
+          const h = stretch ? box.height : height * scale;
           const x = object.x + box.x;
           const y = object.y + box.y;
           context.save();
@@ -735,6 +1064,11 @@ export function createScene(root, surface, onChange) {
             context.beginPath();
             context.rect(x, y, box.width, box.height);
             context.clip();
+          }
+          if (object.flipX || object.flipY) {
+            context.translate(x + box.width / 2, y + box.height / 2);
+            context.scale(object.flipX ? -1 : 1, object.flipY ? -1 : 1);
+            context.translate(-x - box.width / 2, -y - box.height / 2);
           }
           context.drawImage(media, x + (box.width - w) / 2, y + (box.height - h) / 2, w, h);
           context.restore();
@@ -784,4 +1118,5 @@ export function createScene(root, surface, onChange) {
       before = null; beforeRange = null; typingOwner = null;
     },
   };
+  return api;
 }

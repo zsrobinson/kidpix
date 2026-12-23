@@ -1,5 +1,5 @@
 // WebSpeech is queue-wide. This owner is the only product caller of cancel/speak.
-export function createSpeechCoordinator(engine, Utterance, changed = () => {}) {
+export function createSpeechCoordinator(engine, Utterance, changed = () => {}, say = text => text) {
   let current = null, generation = 0;
   const notify = () => changed();
   function retire(owner) {
@@ -20,7 +20,7 @@ export function createSpeechCoordinator(engine, Utterance, changed = () => {}) {
       && voices.filter(v => v.voiceURI === p.voiceURI).length !== 1))) return false;
     try {
       for (const payload of token.payloads) {
-        const utterance = new Utterance(payload.text);
+        const utterance = new Utterance(payload.exact ? payload.text : say(payload.text));
         if (payload.voiceURI) utterance.voice = voices.find(v => v.voiceURI === payload.voiceURI) || null;
         token.utterances.push(utterance); token.pending.add(utterance);
         utterance.onstart = () => { if (current === token && token.pending.has(utterance)) { token.state = 'started'; notify(); } };

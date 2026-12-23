@@ -2,11 +2,14 @@ import { interactionOwner } from './interaction-owner.js';
 import { toolSoundsOff } from './ui-audio.js';
 import { createNativeBigEraser } from './native-big-eraser.js';
 import { createFirehoseHose } from './firehose-hose.js';
+import { createPageEraser, pageEraserSound } from './page-erasers.js';
+import { soundEngine } from './sound-engine.js';
 
 // Browser page transaction. The source renderer owns only paths/timing/audio;
 // this scope owns mutation exclusion, composite stacking and caller rollback.
 export function createFirehoseOperation({ surface, canvas, original, settle, begin, composite, onError, suspendRollover = () => undefined, hoseLayer, restingTank }) {
   const inputOwner = interactionOwner(surface.ownerDocument);
+  const effectSound = id => original(`tools/wacky-sounds/${id}.mp3`);
   let active = null;
   let disposed = false;
   let generation = 0;
@@ -31,6 +34,11 @@ export function createFirehoseOperation({ surface, canvas, original, settle, beg
       finally { run.frozen?.remove(); run.overlay?.remove(); surface.removeAttribute('aria-busy'); }
     }
   }
+  function commit(run) {
+    let committed = false;
+    try { run.transaction.commit(); committed = true; }
+    finally { finish(run, committed); }
+  }
   function cancel(reason) {
     const run = active;
     if (!run) return;
@@ -54,7 +62,9 @@ export function createFirehoseOperation({ surface, canvas, original, settle, beg
   return {
     get busy() { return Boolean(active); },
     prepare() { hose?.prepare(); },
-    async play() {
+    prepareEffect(index) { const id = pageEraserSound(index); if (id) soundEngine().prepare(effectSound(id)); },
+    // The Firehose, or with an index one of the Big Eraser's effects.
+    async play(effect = null) {
       if (active || disposed) return false; // Native temporary-tool busy policy.
       const run = { generation: ++generation };
       active = run;
@@ -72,6 +82,12 @@ export function createFirehoseOperation({ surface, canvas, original, settle, beg
         run.overlay.setAttribute('aria-hidden', 'true');
         surface.append(run.frozen, run.overlay);
         surface.setAttribute('aria-busy', 'true');
+        if (effect !== null) {
+          run.renderer = createPageEraser({ index: effect, picture: run.frozen, blank: run.overlay,
+            playSound: id => soundEngine().play(effectSound(id), { volume: 0.42 }),
+            onCommit: () => commit(run), onCancel: () => finish(run) });
+          return run.renderer.play({ calm: matchMedia('(prefers-reduced-motion: reduce)').matches });
+        }
         run.stopHose = hose?.start();
         const resources = await manifest;
         if (active !== run || generation !== run.generation) return false;
@@ -83,11 +99,7 @@ export function createFirehoseOperation({ surface, canvas, original, settle, beg
             audio.play().catch(() => {});
             return audio;
           },
-          onCommit() {
-            let committed = false;
-            try { run.transaction.commit(); committed = true; }
-            finally { finish(run, committed); }
-          },
+          onCommit: () => commit(run),
           onCancel: () => finish(run),
           onError,
         });

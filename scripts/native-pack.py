@@ -39,6 +39,7 @@ region_rectangles = import_module("button-animation").region_rectangles
 PACKS = {
     "slide-show": ("Picker.MHK", 888, [*range(18, 38), *range(64, 68), 91, 104, *range(128, 132), 133, *range(137, 243)]),
     "tray": ("Tools/Tp.MHK", None, []),
+    "recorder": ("Tools/Tp.MHK", None, []),
     "slide-undo": ("PickerUndo.MHK", None, []),
     "slide-controls": ("SlideShowControls.MHK", 770, []),
     "timer": ("TimerSettings.MHK", 1889, []),
@@ -100,7 +101,7 @@ def timeline(archive, resource):
 
 
 # Only these scripts of an archive that is mostly exported elsewhere.
-SOME = {"tray": {*range(18028, 18034), 18275, 18276}}
+SOME = {"tray": {*range(18028, 18034), 18275, 18276}, "recorder": {18043, *range(18251, 18254), *range(18262, 18274), 18376}}
 
 
 def export_pack(data, name, output):
@@ -304,19 +305,65 @@ def export_strip(data, archive, number, count, size, output):
 
 
 def export_frame(data, output):
-    """Single pictures: the plain dialog frame and button, and the bare paper canister."""
+    """Single pictures: the plain dialog frame and button, the bare paper canister, one's own sounds."""
     bank = ui.mohawk((data / "RFlattenDlg.MHK").read_bytes())[b"tBMH", 8000]
     for name, number in (("panel", 1), ("pill", 14)):
         ui.sprite(bank, number - 1).save(output / f"{name}.webp", lossless=True, method=6, exact=True)
     easel = ui.mohawk((data / "Easel.MHK").read_bytes())[b"tBMH", 1000]
     ui.sprite(easel, 216).save(output / "canister.webp", lossless=True, method=6, exact=True)
+    # What sounds of one's own look like in their tray.
+    own = ui.mohawk((data / "Misc.MHK").read_bytes())
+    for name, number in (("recorded-sound", 31500), ("imported-sound", 31501)):
+        ui.bitmap(own[b"tBMP", number]).save(output / f"{name}.webp", lossless=True, method=6, exact=True)
+
+
+def managed_resources(raw):
+    """The files kept inside a .NET library's resource sets."""
+    files, start = {}, -1
+
+    def packed(at):
+        value = shift = 0
+        while True:
+            byte = raw[at]
+            at += 1
+            value |= (byte & 127) << shift
+            shift += 7
+            if byte < 128:
+                return value, at
+
+    while (start := raw.find(struct.pack("<I", 0xBEEFCACE), start + 1)) >= 0:
+        at = start + 12 + struct.unpack_from("<I", raw, start + 8)[0]
+        _, count, kinds = struct.unpack_from("<III", raw, at)
+        at += 12
+        for _ in range(kinds):
+            length, at = packed(at)
+            at += length
+        at += -(at - start) % 8 + 4 * count
+        places = struct.unpack_from(f"<{count}I", raw, at)
+        at += 4 * count
+        data, = struct.unpack_from("<I", raw, at)
+        for place in places:
+            length, name = packed(at + 4 + place)
+            offset, = struct.unpack_from("<I", raw, name + length)
+            kind, value = packed(start + data + offset)
+            if kind in (0x20, 0x21):
+                size, = struct.unpack_from("<I", raw, value)
+                files[raw[name:name + length].decode("utf-16le")] = raw[value + 4:value + 4 + size]
+    return files
+
+
+def export_video(data, output):
+    """The Record Video dialog's round buttons."""
+    files = managed_resources((data.parent / "Managed.CSharpExtension.dll").read_bytes())
+    for name, source in (("record", "record"), ("recording", "recordon"), ("play", "play"), ("stop", "stop")):
+        (output / f"video-{name}.png").write_bytes(files[f"videocapture/resources/{source}_l_n_a.png"])
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("data", type=Path, help="Data folder of the installed program")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "public/original/ui/packs")
-    parser.add_argument("--only", help="Export just this pack (a control archive's name, effects, help, pictures or objects)")
+    parser.add_argument("--only", help="Export just this pack (a control archive's name, effects, help, pictures, video or objects)")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     wanted = lambda name: args.only in (None, name)
@@ -333,6 +380,8 @@ if __name__ == "__main__":
         export_letters(args.data, args.output)
         export_backdrop(args.data, args.output)
         export_frame(args.data, args.output)
+    if wanted("video"):
+        export_video(args.data, args.output)
     if wanted("objects"):
         export_strip(args.data, "Buttons.MHK", 7000, 32, (30, 28), args.output / "object-frame.webp")
         export_strip(args.data, "PuffEffect.MHK", 1250, 7, (96, 96), args.output / "puff.webp")

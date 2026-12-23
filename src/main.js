@@ -17,6 +17,7 @@ import './style.css';
 import { createPaint } from './paint.js';
 import { createPencilPreviewPreference } from './pencil-preview-preference.js';
 import { createScene, placedSize } from './scene.js';
+import { createObjectFrame } from './object-frame.js';
 import { attachLibraryDrag } from './library-drag.js';
 import { createAutosave, openDocuments } from './autosave.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
@@ -119,7 +120,7 @@ app.innerHTML = `
           <canvas id="paper-canvas" width="720" height="542" tabindex="0" aria-label="Drawing area"></canvas>
           <div id="objects"></div>
           <canvas id="foreground" width="720" height="542" aria-hidden="true"></canvas>
-          <canvas id="scene-effects" width="720" height="542" aria-hidden="true"></canvas>
+          <div id="object-frame" hidden></div>
         </div>
         <output id="slide-count" aria-label="Current slide and number of slides"></output>
         <input id="picture-title" aria-label="Picture title" value="KidPix1" maxlength="55" spellcheck="false">
@@ -185,7 +186,6 @@ const studio = $('#studio');
 const canvas = $('#paper-canvas');
 const surface = $('#surface');
 const foreground = $('#foreground').getContext('2d');
-const effects = $('#scene-effects').getContext('2d');
 const status = $('#status');
 const title = $('#picture-title');
 const dialog = framePanel($('#dialog'));
@@ -455,6 +455,14 @@ const paint = createPaint(canvas, {
   onError(error) { showStatus(error?.message || 'Could not use that image.'); },
 });
 
+createObjectFrame({ layer: $('#object-frame'), scene, onAction(name) {
+  const [control, axis] = name.split(':');
+  if (control === 'flip') scene.flip(axis);
+  else if (control === 'back' || control === 'forward') scene.stepFrame(control === 'back' ? -1 : 1);
+  else if (control === 'delete') doEdit('delete');
+  else commands[{ path: 'path', loop: 'loop-path', play: 'preview-object', pause: 'preview-object' }[control]]();
+} });
+
 function history(direction, fromFace = false) {
   cancelRecordedPathInput();
   if (!fromFace) undoFaceRedo = false;
@@ -622,12 +630,15 @@ function syncTool() {
       showStatus('Could not load the selected tool. Select it again to retry.');
     });
   }
-  if (pathPointer === null) scene.chooseMode(state.pickColor ? 'paint' : group === 'text' ? 'text' : group === 'grab' && tool === 'grab' ? 'grab' : 'paint');
+  if (pathPointer === null) scene.chooseMode(state.pickColor ? 'paint' : group === 'text' ? 'text' : holdsObjects(group, tool) ? 'grab' : 'paint');
   canvas.dataset.tool = next.tool;
   canvas.dataset.paintStyle = art;
 }
 
 const libKeys = new Set(['backgrounds', 'stickers', 'toons', 'media', 'stamp']);
+let pressType = 'mouse';
+// The libraries leave the Grab Hand on, so what they add can be moved at once.
+const holdsObjects = (group, tool) => group === 'grab' ? tool === 'grab' : libKeys.has(group) && group !== 'stamp';
 const trayArt = $('#tray-art');
 const library = $('#library-tray');
 const nativeToolMotion = createNativeToolMotion({
@@ -885,7 +896,7 @@ function showLibrary() {
   // Something is always chosen, starting with the first picture.
   if (!state.selectedAsset && row.length) {
     [state.selectedAsset] = row;
-    state.assetPicked = false;
+    setAssetPicked(false);
     if (key === 'stamps') [state.stamp] = row;
   }
   trayArrows.update({ action: 'lib-page', rows: nativeTray ? pages : 1 });
@@ -1206,6 +1217,28 @@ async function drawLayers(context, layers, right = false) {
   }
 }
 
+// An imported movie lands at its own size, which only the file knows.
+function movieSize(item) {
+  if (item.width || item.recorded) return item;
+  const probe = document.createElement('video');
+  probe.preload = 'metadata';
+  probe.muted = true;
+  return new Promise(resolve => {
+    const done = () => resolve(probe.videoWidth ? { ...item, width: probe.videoWidth, height: probe.videoHeight } : item);
+    probe.addEventListener('loadedmetadata', done, { once: true });
+    probe.addEventListener('error', done, { once: true });
+    setTimeout(done, 4000);
+    probe.src = item.src;
+  });
+}
+
+// Picked with a finger, a sticker waits for a tap on the page, even over
+// something that is already there.
+function setAssetPicked(picked) {
+  state.assetPicked = picked;
+  $('#objects').classList.toggle('placing', picked && pressType !== 'mouse');
+}
+
 async function applyAsset(item, point) {
   if (firehose?.busy) return;
   const generation = pictureGeneration;
@@ -1245,8 +1278,9 @@ async function applyAsset(item, point) {
       soundPreview = new Audio(item.src);
       soundPreview.play().catch(() => showStatus('Use Play Picture to hear the sound.'));
     } else {
-      if (item.group !== 'frames' || !scene.frameMovie(item)) scene.addAsset(item, point);
-      selectTray('grab');
+      if (!holdsObjects(state.tray, state.tools[state.tray])) selectTray('grab');
+      setAssetPicked(false);
+      if (item.group !== 'frames' || !scene.frameMovie(item)) scene.addAsset(item.personal && item.mediaType === 'video' ? await movieSize(item) : item, point);
     }
   } catch { showStatus(`Could not load ${item.name}.`); }
 }
@@ -1289,9 +1323,10 @@ attachLibraryDrag({
 // With a sticker, animation or movie picked, a tap on the page puts it there.
 // Backgrounds replace the drawing, so they still need a drag or double-tap.
 let tapPlaces = false;
-let pressType = 'mouse';
 app.addEventListener('pointerdown', event => {
   pressType = event.pointerType;
+  // A press on bare canvas lets go of whatever was selected.
+  if (event.target === canvas) scene.deselect();
   tapPlaces = event.target === canvas && !paperOpen && $('#palette').hidden && !state.pickColor && !state.playing && pathPointer === null;
 }, { capture: true });
 canvas.addEventListener('click', event => {
@@ -1300,27 +1335,24 @@ canvas.addEventListener('click', event => {
 });
 
 canvas.addEventListener('pointerdown', event => {
-  if (pathPointer === 'pending' && scene.pathStart(event)) {
+  if (pathPointer !== 'pending') return;
+  event.stopImmediatePropagation();
+  if (scene.pathStart(event)) {
     pathPointer = event.pointerId;
     canvas.setPointerCapture(event.pointerId);
-    event.stopImmediatePropagation();
-  }
+  // A press anywhere else leaves Path Animation Mode.
+  } else if (event.button === 0) cancelRecordedPathInput();
 }, { capture: true });
 canvas.addEventListener('pointermove', event => {
-  if (pathPointer !== event.pointerId || !scene.pathMove(event)) return;
-  const point = coordinates(event);
-  effects.fillStyle = '#237ed1';
-  effects.fillRect(point.x - 2, point.y - 2, 4, 4);
+  if (pathPointer === event.pointerId) scene.pathMove(event);
 }, { capture: true });
 function endPath(event) {
   if (pathPointer !== event.pointerId) return;
   pathPointer = null;
-  const added = event.type === 'pointerup' && scene.pathEnd(event);
-  if (event.type !== 'pointerup') scene.cancelPath();
+  if (event.type === 'pointerup') scene.pathEnd(event);
+  else scene.cancelPath();
   if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-  effects.clearRect(0, 0, canvas.width, canvas.height);
   syncTool();
-  showStatus(added ? 'Path added. Press Play Picture to see it move.' : '');
 }
 canvas.addEventListener('pointerup', endPath, { capture: true });
 canvas.addEventListener('pointercancel', endPath, { capture: true });
@@ -1331,7 +1363,6 @@ function cancelRecordedPathInput() {
   if (pointerId === 'pending') {
     pathPointer = null;
     scene.cancelPath();
-    effects.clearRect(0, 0, canvas.width, canvas.height);
     syncTool();
   } else endPath({ type: 'pointercancel', pointerId });
 }
@@ -1441,6 +1472,7 @@ async function prepareRaster() {
   scene.flushText();
   const snapshot = scene.snapshot(), identity = rasterIdentity();
   await ensureTextFonts(snapshot);
+  await scene.mediaReady();
   const valid = () => identity === rasterIdentity();
   if (!valid()) throw new Error('Picture changed while preparing fonts. Try again.');
   assertTextFontsReady(snapshot);
@@ -1749,8 +1781,28 @@ async function savePicture({ as = false } = {}) {
   showStatus(`${name} is saved in My Pictures.`);
 }
 
+function puffAway() {
+  const target = scene.frameTarget;
+  if (!target) return;
+  const puff = document.createElement('div');
+  puff.className = 'object-puff';
+  puff.style.left = `${target.x + target.width / 2}px`;
+  puff.style.top = `${target.y + target.height / 2}px`;
+  puff.style.backgroundImage = `url("${original('ui/packs/puff.webp')}")`;
+  puff.addEventListener('animationend', () => puff.remove());
+  surface.append(puff);
+}
+
 function doEdit(command) {
+  // In Path Animation Mode, Delete takes the path away and leaves the object.
+  if (command === 'delete' && scene.mode === 'path') {
+    cancelRecordedPathInput();
+    scene.removePath();
+    return;
+  }
   if (['cut', 'delete', 'paste'].includes(command)) cancelRecordedPathInput();
+  if (command === 'delete' && !(state.tray === 'grab' && state.tools.grab === 'scissors')) puffAway();
+  if (command === 'paste' && scene.actionState.paste && !holdsObjects(state.tray, state.tools[state.tray]) && !(state.tray === 'grab')) selectTray('grab');
   if (state.tray === 'grab' && state.tools.grab === 'scissors') {
     if (['cut', 'copy', 'paste'].includes(command)) paint[command]();
   } else scene.edit(command);
@@ -1834,7 +1886,8 @@ const commands = {
       });
     } catch { showStatus('The Idea Machine library is unavailable.'); }
   }),
-  'record-video': () => recordMedia('video', applyAsset),
+  // Its size and place are the original's: small, in the lower left.
+  'record-video': () => recordMedia('video', media => applyAsset({ ...media, recorded: true }, { x: 230, y: 369 })),
   'record-sound': () => recordMedia('audio', media => {
     const item = { ...media, id: makeId(), personal: true };
     const entries = importedAssets.get('sounds') ?? [];
@@ -1907,10 +1960,10 @@ const commands = {
     showStatus(result === null ? 'Draw an animation path first.' : result ? 'Loop Path on' : 'Loop Path off');
   },
   path: () => {
+    if (pathPointer !== null) { cancelRecordedPathInput(); return; }
     if (!scene.beginPath()) { showStatus('Select an object with the Grab Hand first.'); return; }
     pathPointer = 'pending';
     syncTool();
-    showStatus('Draw a path for the selected object.');
   },
   bold: () => chooseTextStyle({ bold: !state.bold }),
   italic: () => chooseTextStyle({ italic: !state.italic }),
@@ -2075,7 +2128,7 @@ app.addEventListener('click', event => {
     const item = library.visibleItems?.[Number(assetButton.dataset.asset)];
     if (item) {
       state.selectedAsset = item;
-      state.assetPicked = true;
+      setAssetPicked(true);
       highlightLibraryItem(library, item);
       if (state.tray === 'stamp' || event.detail === 0) applyAsset(item);
       else if (!placementHinted && pressType !== 'mouse' && ['stickers', 'toons', 'movies'].includes(item.group)) {
@@ -2211,22 +2264,26 @@ document.addEventListener('keydown', event => {
     applyAsset(state.selectedAsset);
     return;
   }
-  if (event.metaKey || event.ctrlKey) {
+  const far = event.shiftKey || event.ctrlKey ? 10 : 1;
+  const arrow = { ArrowLeft: [-far, 0], ArrowRight: [far, 0], ArrowUp: [0, -far], ArrowDown: [0, far] }[event.key];
+  if (arrow && !event.metaKey && scene.mode === 'grab' && scene.hasSelection()) {
+    event.preventDefault();
+    scene.nudge(...arrow);
+  } else if (event.metaKey || event.ctrlKey) {
     const key = event.key.toLowerCase();
     const shortcuts = { z: event.shiftKey ? 'redo' : 'undo', y: 'redo', s: 'save', o: 'open', n: 'new', p: 'print', l: 'enlarge', ',': 'preferences', c: 'edit:copy', x: 'edit:cut', v: 'edit:paste' };
     if (shortcuts[key]) {
       event.preventDefault();
       activate(shortcuts[key]);
     }
-  } else if (state.tray === 'grab' && scene.hasSelection()) {
+  } else if (['grab', 'path'].includes(scene.mode) && scene.hasSelection()) {
     if (['Delete', 'Backspace'].includes(event.key)) {
       event.preventDefault();
-      cancelRecordedPathInput();
-      scene.edit('delete');
+      doEdit('delete');
+    } else if (event.key === 'Tab' && scene.navigation.canStep && !event.target.closest('button')) {
+      event.preventDefault();
+      scene.stepSelection(event.shiftKey ? -1 : 1, scene.navigation.identity);
     }
-    const shift = event.shiftKey ? 10 : 1;
-    const arrows = { ArrowLeft: [-shift, 0], ArrowRight: [shift, 0], ArrowUp: [0, -shift], ArrowDown: [0, shift] };
-    if (arrows[event.key]) { event.preventDefault(); scene.nudge(...arrows[event.key]); }
   }
 });
 

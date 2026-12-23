@@ -51,24 +51,37 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   overflow: hidden;
   touch-action: none;
 }
-#paper-canvas, #objects, #foreground, #backdrop, #scene-effects {
+#paper-canvas, #objects, #foreground, #backdrop, #object-frame {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
 #paper-canvas { cursor: crosshair; touch-action: none; }
-#objects, #scene-effects, #foreground, #backdrop { pointer-events: none; }
-#scene-effects { z-index: 4; }
+#objects, #object-frame, #foreground, #backdrop { pointer-events: none; }
+#object-frame { z-index: 4; }
 #foreground, #backdrop { object-fit: fill; }
 #foreground { z-index: 3; }
 #objects { z-index: 2; }
-.scene-object { position: absolute; border: 1px solid transparent; touch-action: none; user-select: none; }
-.scene-object img, .scene-object video { width: 100%; height: 100%; object-fit: contain; pointer-events: none; display: block; }
+.scene-object { position: absolute; touch-action: none; user-select: none; }
+.scene-object img, .scene-object video, .scene-object canvas { width: 100%; height: 100%; pointer-events: none; display: block; }
+.scene-object video { object-fit: contain; }
 .scene-object.is-selectable { pointer-events: auto; cursor: var(--cursor-grab, grab); }
-.scene-object.is-selected { border: 1px dashed #37b8ff; box-shadow: 0 0 0 1px #fff9; }
-.scene-object .object-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.16; }
-.scene-object .resize-object { position: absolute; width: 13px; height: 13px; right: -5px; bottom: -5px; border: 1px solid white; background: #2b96df; cursor: nwse-resize; }
+.placing .scene-object.is-selectable { pointer-events: none; }
+.scene-object .object-text { min-height: 100%; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.16; outline: none; }
+.frame-outline, .frame-strip, .frame-path, .frame-control, .object-puff { position: absolute; left: 0; top: 0; }
+.frame-outline { outline: 1px dashed #000; }
+.frame-strip { height: 12px; background: #37b8ff; pointer-events: auto; cursor: var(--cursor-grab, grab); touch-action: none; }
+.frame-path { width: 100%; height: 100%; overflow: visible; fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.frame-path .edge { stroke: #fff; stroke-width: 4; }
+.frame-path .line { stroke: #00f; stroke-width: 2; }
+.frame-path circle { fill: #00f; stroke: #fff; stroke-width: 1; }
+.frame-control { width: 28px; height: 28px; margin: 0; padding: 0; border: 0; background: var(--frame-art) var(--rest) 0 / auto 28px no-repeat; pointer-events: auto; touch-action: none; }
+.frame-control:active, .frame-control[aria-pressed="true"][data-object-control="path"] { background-position-x: var(--pressed); }
+.frame-control.nw, .frame-control.se { cursor: nwse-resize; }
+.frame-control.ne, .frame-control.sw { cursor: nesw-resize; }
+.object-puff { z-index: 5; width: 96px; height: 96px; margin: -48px 0 0 -48px; pointer-events: none; animation: puff .7s steps(7) forwards; }
+@keyframes puff { to { background-position-x: -672px; } }
 .object-text[contenteditable="true"] { cursor: var(--cursor-text, text); }
 .hit {
   position: absolute;
@@ -466,6 +479,6 @@ input.text-value { padding: 0 3px 0 0; text-align: right; color-scheme: light; }
 .library-ghost.is-over-page { filter: none; }
 @media (prefers-reduced-motion: reduce) { .library-ghost { transition: none; } }
 /* Fingers need more than the 13px handle; its artwork stays the same size. */
-@media (any-pointer: coarse) { .scene-object .resize-object::after { content: ""; position: absolute; inset: -13px; } }
+@media (any-pointer: coarse) { .frame-control::after { content: ""; position: absolute; inset: -8px 0; } .frame-control.corner::after { inset: -10px; } }
 #tray-arrows { position: absolute; inset: 0; pointer-events: none; }
 #tray-arrows .pack-hit { pointer-events: auto; }

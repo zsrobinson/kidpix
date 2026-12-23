@@ -23,6 +23,7 @@ function frameOpening(object) {
 // The original counts a path as closed when it ends this near its start.
 const closedPath = 10;
 const videoStep = 1 / 30;
+const stickerStep = 20;
 
 function pathPosition(object, elapsed) {
   const path = object.path;
@@ -710,6 +711,37 @@ export function createScene(root, surface, onChange) {
       add({ kind: 'image', src: raster.src, name: 'Sticker', x: raster.x, y: raster.y,
         width: raster.width, height: raster.height });
       return { before: prior, after: snapshot(), beforeSelected: priorSelected, afterSelected: selected };
+    },
+    // Text, movies and whatever has more than one frame can be made into
+    // stickers; a sticker already is one (0x32858).
+    get stickerObject() {
+      const object = current();
+      return object && !disposed && !playing
+        && (object.kind === 'text' ? Boolean(object.text.trim()) : object.kind === 'video' || Boolean(object.animation)) ? object.id : null;
+    },
+    // The frame that is showing, as a sticker a little down and right of it.
+    async makeSticker(shown) {
+      const source = objects.find(object => object.id === this.stickerObject);
+      if (!source || suspended || drag || path) return false;
+      const media = nodeFor(source.id)?.firstChild;
+      const natural = source.kind === 'image' ? (media instanceof HTMLCanvasElement ? media.width : media?.naturalWidth) || 0 : 0;
+      const scale = Math.max(1, natural / source.width);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(source.width * scale); canvas.height = Math.round(source.height * scale);
+      const context = canvas.getContext('2d');
+      context.scale(canvas.width / source.width, canvas.height / source.height);
+      context.translate(-parseFloat(nodeFor(source.id).style.left), -parseFloat(nodeFor(source.id).style.top));
+      this.draw(context, null, [source.id]);
+      const image = new Image(), epoch = documentEpoch;
+      image.src = canvas.toDataURL('image/png');
+      await image.decode();
+      if (epoch !== documentEpoch || this.stickerObject !== source.id) return false;
+      const inside = (at, size, page) => { const moved = at + stickerStep; return moved + Math.min(0, page - moved - size) + Math.max(0, -moved); };
+      const prior = add({ kind: 'image', src: image.src, name: 'Sticker', width: source.width, height: source.height,
+        x: inside(source.x, source.width, sceneWidth), y: inside(source.y, source.height, sceneHeight) });
+      shown?.();
+      changed(prior);
+      return true;
     },
     selectSticker(id) {
       navigationRevision++;

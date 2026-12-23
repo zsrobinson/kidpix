@@ -2,6 +2,10 @@
 
 This is a scoped browser adaptation of command 22361/message 0x1a0d, not a native-parity implementation. Static Mac i386 evidence proves the fresh ordinary Scissors copy path and Grab Hand request. Native one-Undo grouping, late insertion/resource failures and cancellation remain unproved. Native acceptance remains 0/17; enlarged vacuum is disabled. Physical Pencil benefit, audible and timing parity remain unverified.
 
+## From an object
+
+With no fresh cutout, the command takes the chosen object (0x32858): a text box with words, a movie, or an animation of two or more frames, at the frame it is showing. A still sticker does not qualify. The copy keeps the object's size, lands 20 pixels down and right, is moved back onto the page if it would leave it (0x323a0), and the tray changes to the Grab Hand.
+
 ## Eligibility and preparation
 
 Only newly completed ordinary Scissors rectangle, freehand/lasso, ellipse or polygon selections qualify. Paint owns selection identity, freshness revision, document generation and its own gesture/contact/pending-shape/page-operation checks. Starting a move retires freshness, even if that move is canceled. Pasted pixels, cookie-cutter selections and selections made by other tools do not qualify. Switching tools or selection modes retires freshness. UI contact ownership is deliberately not paint gesture ownership: the Make Sticker press can hold the shared UI owner without disabling itself.

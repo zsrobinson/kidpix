@@ -769,7 +769,7 @@ function readText() {
 }
 $('#objects').addEventListener('input', pictureChanged);
 title.addEventListener('input', pictureChanged);
-$('#objects').addEventListener('scenechange', () => { if (['text', 'grab'].includes(state.tray)) updateActionMotion(); });
+$('#objects').addEventListener('scenechange', () => { if (['text', 'grab'].includes(state.tray)) updateActionMotion(); else syncSticker(); });
 document.addEventListener('selectionchange', () => { if (state.tray === 'text') updateActionMotion(); });
 for (const type of ['pagehide', 'blur']) window.addEventListener(type, () => speech.retire('TextRead'));
 document.addEventListener('visibilitychange', () => { if (document.hidden) speech.retire('TextRead'); });
@@ -844,11 +844,20 @@ function navigationState() {
       && !state.playing && !loadingProject && !firehose?.busy && !stickerRequest
       && !document.querySelector('dialog[open]') && $('#playback').hidden };
 }
+// A fresh cutout is what Make Sticker takes; otherwise it is the chosen object.
+const cutoutReady = () => state.tray === 'grab' && state.tools.grab === 'scissors' && Boolean(paint.stickerIdentity);
+function syncSticker() {
+  const stickerIdentity = cutoutReady() ? paint.stickerIdentity : scene.stickerObject;
+  const stickerAvailable = !state.playing && !loadingProject && !firehose?.busy && Boolean(stickerIdentity);
+  for (const control of app.querySelectorAll('[data-action="make-sticker"]')) {
+    control.disabled = !stickerAvailable || preferences.values.smallKids && Boolean(control.closest('#menu-items'));
+  }
+  return { stickerIdentity, stickerAvailable };
+}
 function actionMotionState() {
   const navigation = navigationState();
   for (const control of $('#tray-buttons').querySelectorAll('[data-action^="navigate:"]')) control.disabled = !navigation.navigationAvailable;
-  const stickerAvailable = state.tray === 'grab' && state.tools.grab === 'scissors' && !state.playing && !loadingProject && !firehose?.busy && Boolean(paint.stickerIdentity);
-  for (const control of app.querySelectorAll('[data-action="make-sticker"]')) control.disabled = !stickerAvailable;
+  const { stickerIdentity, stickerAvailable } = syncSticker();
   const capabilities = state.tray === 'grab' && state.tools.grab === 'scissors' ? paint.actionState : scene.actionState;
   if (state.tray === 'text') {
     if (capabilities.textStyle) {
@@ -863,7 +872,7 @@ function actionMotionState() {
     const control = $('#tray-buttons').querySelector(`[data-action="text-clipboard:${action}"]`);
     if (control) control.disabled = state.tray !== 'text' || !textCapabilities[action];
   }
-  return { ...navigation, textCapabilities, textIdentity: JSON.stringify(textTarget), textClipboardGeneration: scene.textClipboard.generation, ...readState(), voice: state.voice, voiceCatalog: voiceCatalog.voices, voiceGeneration: voiceCatalog.generation, font: state.font, textSize: state.textSize, bold: state.bold, italic: state.italic, underline: state.underline, align: state.align, capabilities, stickerAvailable, stickerIdentity: paint.stickerIdentity, target: capabilities.target };
+  return { ...navigation, textCapabilities, textIdentity: JSON.stringify(textTarget), textClipboardGeneration: scene.textClipboard.generation, ...readState(), voice: state.voice, voiceCatalog: voiceCatalog.voices, voiceGeneration: voiceCatalog.generation, font: state.font, textSize: state.textSize, bold: state.bold, italic: state.italic, underline: state.underline, align: state.align, capabilities, stickerAvailable, stickerIdentity, target: capabilities.target };
 }
 const nativeActionMotion = createNativeActionMotion({
   stage: studio, controls: $('#tray-buttons'), resolve: path => original(`ui/${path}`),
@@ -1875,6 +1884,7 @@ function syncPreferences() {
   const kids = preferences.values.smallKids;
   $('#menu-items [data-action="small-kids"]').textContent = `Turn Small Kids Mode ${kids ? 'Off' : 'On'}`;
   for (const control of menuItems.querySelectorAll('details [data-action]')) control.disabled = kids && leavesMenu(control.dataset.action);
+  syncSticker();
   for (const name of ['print', 'slideshow']) $(`#hit-layer [data-action="${name}"]`).disabled = kids;
   // Easel button 1049 rests on its pressed picture while it is shut.
   $('#hit-layer [data-action="print"]').style.backgroundImage = kids ? `url("${original('ui/print-2.png')}")` : '';
@@ -2208,7 +2218,17 @@ function retireSticker() { stickerEpoch++; stickerRequest = null; }
 for (const type of ['blur', 'pagehide']) window.addEventListener(type, retireSticker);
 document.addEventListener('visibilitychange', () => { if (document.hidden) retireSticker(); });
 window.addEventListener('keydown', event => { if (event.key === 'Escape') retireSticker(); });
+async function makeObjectSticker() {
+  if (state.playing || loadingProject || firehose?.busy) return;
+  try {
+    await scene.makeSticker(() => {
+      state.tools.grab = 'grab';
+      if (state.tray === 'grab') showTray(); else selectTray('grab');
+    });
+  } catch { showStatus('Could not make that sticker.'); }
+}
 async function makeSticker() {
+  if (!stickerRequest && !cutoutReady()) return makeObjectSticker();
   if (stickerRequest || state.tray !== 'grab' || state.tools.grab !== 'scissors' || state.playing || loadingProject || firehose?.busy) return;
   const capture = paint.captureSticker();
   if (!capture) return;

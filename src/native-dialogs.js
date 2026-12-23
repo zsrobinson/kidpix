@@ -3,7 +3,7 @@
 // when it is cancelled.
 import './native-dialogs.css';
 import { frameElement } from './framed-art.js';
-import { original } from './library.js';
+import { original, originalCssUrl } from './library.js';
 import { createActor, createPackButton, loadPack, rectStyle } from './native-pack.js';
 import { soundEngine } from './sound-engine.js';
 
@@ -329,7 +329,8 @@ export async function askName(title, value, { maxLength = 55 } = {}) {
 const art = name => original(`ui/packs/${name}.webp`);
 export const framePanel = element => frameElement(element, art('panel'), 110, 100);
 export const framePill = element => frameElement(element, art('pill'), 24);
-for (const name of ['panel', 'pill']) document.documentElement.style.setProperty(`--${name}-art`, `url("${art(name)}")`);
+// A plain url() in a variable would resolve beside the built stylesheet.
+for (const name of ['panel', 'pill']) document.documentElement.style.setProperty(`--${name}-art`, originalCssUrl(`ui/packs/${name}.webp`));
 
 // Every other message shares the plain frame. Longer content makes it taller
 // by repeating the art's straight middle, never by stretching its corners.

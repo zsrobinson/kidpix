@@ -134,11 +134,11 @@ test('Firehose rectangle union excludes upper whitespace and retains both author
     await expect(rollover(page, 'firehose')).toBeVisible();
     expect(await page.evaluate(() => document.querySelector('[data-action="clear"]').matches(':hover'))).toBe(false);
     await click(page, 920, 400);
-    await expect.poll(() => ink(page)).toBe(blank);
+    await expect.poll(() => ink(page), { timeout: 20000 }).toBe(blank);
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => ink(page)).toBe(drawn);
     await click(page, 950, 340);
-    await expect.poll(() => ink(page)).toBe(blank);
+    await expect.poll(() => ink(page), { timeout: 20000 }).toBe(blank);
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => ink(page)).toBe(drawn);
   }

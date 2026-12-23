@@ -22,7 +22,7 @@ import { attachLibraryDrag } from './library-drag.js';
 import { createAutosave, openDocuments } from './autosave.js';
 import { createPronunciations } from './pronunciations.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
-import { askDocument, askFlatten, askLetters, askName, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel } from './native-dialogs.js';
+import { askDocument, askFlatten, askFrame, askLetters, askName, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel } from './native-dialogs.js';
 import { createMyMedia } from './my-media.js';
 import { createSoundRecorder } from './sound-recorder.js';
 import { createTrayArrows, wrapRow } from './tray-arrows.js';
@@ -2044,6 +2044,17 @@ const commands = {
     state[track] = null;
     soundPreview?.pause();
     stopTracks(picturePlayers);
+  },
+  'movie-frame': async () => {
+    if (!groups.frames?.length) { showStatus('The frames are unavailable.'); return; }
+    if (!scene.hasMovie()) { showStatus('Add a movie to your picture first.'); return; }
+    const generation = pictureGeneration, frame = await askFrame(groups.frames);
+    if (frame && generation === pictureGeneration) await applyAsset(frame);
+  },
+  // Takes the chosen movie off the page, or one of your own out of the tray.
+  'delete-movie': () => {
+    if (scene.selectedKind() === 'video') doEdit('delete');
+    else commands['delete-imported']();
   },
   'delete-imported': () => {
     const item = myMedia.get(libraryKey())?.find(entry => entry.id === state.selectedAsset?.id);

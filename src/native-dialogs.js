@@ -457,6 +457,52 @@ export function askDocument({ heading, entries, empty, action, other, remove }) 
   });
 }
 
+// Video Frames: tabs of frames, one of which goes around the movie.
+export function askFrame(categories) {
+  let chosen = null, ui = null;
+  const tabs = make('div', 'frame-tabs'), grid = make('div', 'document-list frame-list');
+  tabs.setAttribute('role', 'tablist');
+  grid.setAttribute('role', 'listbox');
+  function open(category) {
+    for (const tab of tabs.children) tab.setAttribute('aria-selected', String(tab.textContent === category.name));
+    grid.setAttribute('aria-label', category.name);
+    choose(null);
+    grid.replaceChildren(...category.items.map(item => {
+      const tile = make('button', 'document-tile'), picture = make('img');
+      tile.type = 'button';
+      tile.title = item.name;
+      tile.setAttribute('role', 'option');
+      tile.setAttribute('aria-selected', 'false');
+      picture.alt = '';
+      picture.src = item.thumbnail;
+      tile.append(picture, make('span', '', item.name));
+      tile.addEventListener('click', () => choose(item, tile));
+      tile.addEventListener('dblclick', () => ui.close(item));
+      return tile;
+    }));
+    grid.scrollTop = 0;
+  }
+  function choose(item, tile) {
+    chosen = item;
+    for (const other of grid.children) other.setAttribute('aria-selected', String(other === tile));
+    if (ui?.actions) ui.actions.at(-1).disabled = !item;
+  }
+  for (const category of categories) {
+    const tab = make('button', 'frame-tab', category.name);
+    tab.type = 'button';
+    tab.setAttribute('role', 'tab');
+    tab.addEventListener('click', () => open(category));
+    tabs.append(tab);
+  }
+  const body = make('div', 'frame-choice');
+  body.append(tabs, grid);
+  return openPanel({
+    heading: 'Video Frames', width: 640, height: 500,
+    content(shell) { ui = shell; shell.onReady = () => open(categories[0]); return body; },
+    actions: [['Cancel', null, { cancel: true }], ['Add', () => chosen]],
+  });
+}
+
 // A list of named things, such as sounds, each of which can be tried first.
 export function askFromList({ heading, items, action, other, onTry }) {
   let chosen = null;

@@ -57,15 +57,11 @@ const commandFor = {
     record: ['Open Sound Recording tray', 'record-sound'],
   },
   movies: {
-    delete: ['Remove from My Movies', 'delete-imported'],
+    delete: ['Delete movie', 'delete-movie'],
     size: ['Enlarge to Fill Canvas', 'enlarge'],
     import: ['Import Movie', 'import-movie'],
     record: ['Video Narration', 'record-video'],
-    frame: ['Movie Frames', 'library-tab:frames'],
-  },
-  frames: {
-    frame: ['Back to Movies', 'library-tab:movies'],
-    record: ['Video Narration', 'record-video'],
+    frame: ['Video Frame', 'movie-frame'],
   },
   stamps: { 'edit-stamp': ['Stamp Editor', 'stamp-edit'] },
 };

@@ -834,6 +834,8 @@ export function createScene(root, surface, onChange) {
       }
     },
     hasSelection: () => Boolean(current()),
+    hasMovie: () => objects.some(object => object.kind === 'video'),
+    selectedKind: () => current()?.kind ?? null,
     togglePreview() {
       const object = current();
       if (!object || (!object.animation && object.kind !== 'video')) return null;

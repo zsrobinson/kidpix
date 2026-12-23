@@ -11,6 +11,7 @@ The current public build identifies its version, source revision and build time 
 - Release each interface sound's media player when it finishes, and stop a stalled sound from holding its animation. This addresses possible causes of animations stopping in a page left open; the reported cause is not confirmed.
 - Move placed objects without rebuilding the others. Offer Save Image through the share sheet on touch devices. Add a Home Screen icon and full-screen launch.
 - Stop development and test loads from requesting the visit counter.
+- Full suites: 386 Node, 960 development, 870 built and 735 WebKit cases pass, with the existing skips. Two other cases failed once under load. One then passed 6 of 6 repeats. The other, a hover check that could pause its clock too early, also failed on 0.30.0; it is fixed and passes 30 of 30. All 17 static captures match 0.30.0.
 
 ## 0.30.0
 

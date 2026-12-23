@@ -334,7 +334,9 @@ test('Text pointer formatting keeps editable focus and range; object changes res
   await click(page,'italic');
   await page.locator('.object-text').first().focus();
   await expect(control(page,'italic')).toHaveAttribute('aria-pressed','false');
-  expect((await snap(page)).filter(s=>['bold','italic','underline'].includes(s.name)).map(s=>s.state)).toEqual([2,0,0]);
+  // The buttons show the letters at the caret, and the first one stayed plain.
+  await page.locator('.object-text').first().evaluate(editor=>getSelection().collapse(editor.querySelectorAll('[data-run]')[1].firstChild,2));
+  await expect.poll(async()=>(await snap(page)).filter(s=>['bold','italic','underline'].includes(s.name)).map(s=>s.state)).toEqual([2,0,0]);
 });
 
 test('empty scene and raster selections reject unavailable actions; Scissors clipboard is independent', async ({ page }) => {

@@ -317,11 +317,53 @@ def export_frame(data, output):
         ui.bitmap(own[b"tBMP", number]).save(output / f"{name}.webp", lossless=True, method=6, exact=True)
 
 
+def managed_resources(raw):
+    """The files kept inside a .NET library's resource sets."""
+    files, start = {}, -1
+
+    def packed(at):
+        value = shift = 0
+        while True:
+            byte = raw[at]
+            at += 1
+            value |= (byte & 127) << shift
+            shift += 7
+            if byte < 128:
+                return value, at
+
+    while (start := raw.find(struct.pack("<I", 0xBEEFCACE), start + 1)) >= 0:
+        at = start + 12 + struct.unpack_from("<I", raw, start + 8)[0]
+        _, count, kinds = struct.unpack_from("<III", raw, at)
+        at += 12
+        for _ in range(kinds):
+            length, at = packed(at)
+            at += length
+        at += -(at - start) % 8 + 4 * count
+        places = struct.unpack_from(f"<{count}I", raw, at)
+        at += 4 * count
+        data, = struct.unpack_from("<I", raw, at)
+        for place in places:
+            length, name = packed(at + 4 + place)
+            offset, = struct.unpack_from("<I", raw, name + length)
+            kind, value = packed(start + data + offset)
+            if kind in (0x20, 0x21):
+                size, = struct.unpack_from("<I", raw, value)
+                files[raw[name:name + length].decode("utf-16le")] = raw[value + 4:value + 4 + size]
+    return files
+
+
+def export_video(data, output):
+    """The Record Video dialog's round buttons."""
+    files = managed_resources((data.parent / "Managed.CSharpExtension.dll").read_bytes())
+    for name, source in (("record", "record"), ("recording", "recordon"), ("play", "play"), ("stop", "stop")):
+        (output / f"video-{name}.png").write_bytes(files[f"videocapture/resources/{source}_l_n_a.png"])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("data", type=Path, help="Data folder of the installed program")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "public/original/ui/packs")
-    parser.add_argument("--only", help="Export just this pack (a control archive's name, effects, help, pictures or objects)")
+    parser.add_argument("--only", help="Export just this pack (a control archive's name, effects, help, pictures, video or objects)")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     wanted = lambda name: args.only in (None, name)
@@ -338,6 +380,8 @@ if __name__ == "__main__":
         export_letters(args.data, args.output)
         export_backdrop(args.data, args.output)
         export_frame(args.data, args.output)
+    if wanted("video"):
+        export_video(args.data, args.output)
     if wanted("objects"):
         export_strip(args.data, "Buttons.MHK", 7000, 32, (30, 28), args.output / "object-frame.webp")
         export_strip(args.data, "PuffEffect.MHK", 1250, 7, (96, 96), args.output / "puff.webp")

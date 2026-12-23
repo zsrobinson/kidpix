@@ -28,7 +28,8 @@ import { createSoundRecorder } from './sound-recorder.js';
 import { createTrayArrows, wrapRow } from './tray-arrows.js';
 import { createSlideRoom, thumbnailOf } from './slide-room.js';
 import { makeId } from './id.js';
-import { posterOf, readData, recordMedia } from './recording.js';
+import { posterOf, readData } from './recording.js';
+import { askVideo } from './record-video.js';
 import { editStamp, cancelStampEditor } from './native-stamp-editor.js';
 import { loadCatalog, original, originalCssUrl, rebaseProject } from './library.js';
 import { highlightLibraryItem, libraryCategories, showOriginalLibrary, trayKey } from './library-tray.js';
@@ -2023,7 +2024,11 @@ const commands = {
     } catch { showStatus('The Idea Machine library is unavailable.'); }
   }),
   // Its size and place are the original's: small, in the lower left.
-  'record-video': () => recordMedia('video', media => applyAsset({ ...media, recorded: true }, { x: 230, y: 369 })),
+  'record-video': async () => {
+    soundPreview?.pause();
+    const generation = pictureGeneration, movie = await askVideo();
+    if (movie && generation === pictureGeneration) await applyAsset({ ...movie, recorded: true }, { x: 230, y: 369 });
+  },
   'record-sound': () => {
     soundPreview?.pause();
     recorder.start();

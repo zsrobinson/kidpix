@@ -1,6 +1,6 @@
 // The original's edit frame: scale handles outside each corner of a dashed box,
 // path and loop above, flips and playback below, drawn with its own buttons.
-import { original } from './library.js';
+import { originalCssUrl } from './library.js';
 
 const cell = 30, size = 28, box = { width: 720, height: 542 };
 // Sprite numbers in the archive; each control's second is its pressed look.
@@ -54,7 +54,7 @@ export function createObjectFrame({ layer, scene, onAction }) {
   track.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
   track.innerHTML = '<polyline class="edge"/><polyline class="line"/><circle r="6"/>';
   layer.append(track, outline, strip);
-  layer.style.setProperty('--frame-art', `url("${original('ui/packs/object-frame.webp')}")`);
+  layer.style.setProperty('--frame-art', originalCssUrl('ui/packs/object-frame.webp'));
   const coarse = matchMedia('(any-pointer: coarse)');
 
   function control(name) {

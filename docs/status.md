@@ -1,13 +1,13 @@
 # Where things stand
 
-Last updated 2026-12-23, for 0.32.0.
+Last updated 2026-12-23, for 0.33.0.
 
 Kid Pix runs at <https://kidpix.zsrobinson.com>. Its [version.json](https://kidpix.zsrobinson.com/version.json) names the published version and commit. Pushing to `main` deploys it.
 
 ## What works
 
 - All drawing, painting, bucket, mixer, stamp, text, grab and eraser tools, with the original button animations and sounds.
-- Backgrounds, stickers, animations, sounds and movies, with 3D export.
+- Backgrounds, stickers, animations, sounds and movies, with 3D export, recording and imports kept in the browser.
 - The whole Slide Show, Extended Help, help tags and Preferences, drawn from the original control archives.
 - Pictures and shows saved in the browser, as My Pictures and My Slide Shows were on disk.
 - iPad: finger and Apple Pencil drawing, dragging or tapping library items onto the page, Add to Home Screen, and Save Image through the share sheet.

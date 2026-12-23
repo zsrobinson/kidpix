@@ -65,7 +65,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 #objects { z-index: 2; }
 .scene-object { position: absolute; touch-action: none; user-select: none; }
 .scene-object img, .scene-object video, .scene-object canvas { width: 100%; height: 100%; pointer-events: none; display: block; }
-.scene-object video { object-fit: contain; }
+.scene-object video { object-fit: fill; }
 .scene-object.is-selectable { pointer-events: auto; cursor: var(--cursor-grab, grab); }
 .placing .scene-object.is-selectable { pointer-events: none; }
 .scene-object .object-text { min-height: 100%; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.16; outline: none; }
@@ -74,6 +74,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .frame-outline, .frame-strip, .frame-path, .frame-control, .object-puff { position: absolute; left: 0; top: 0; }
 .frame-outline { outline: 1px dashed #000; }
 .frame-strip { height: 12px; background: #37b8ff; pointer-events: auto; cursor: var(--cursor-grab, grab); touch-action: none; }
+/* A finger needs more to hold than the thin bar shows. */
+@media (pointer: coarse) { .frame-strip::after { content: ''; position: absolute; inset: -16px 0 -8px; } }
 .frame-path { width: 100%; height: 100%; overflow: visible; fill: none; stroke-linejoin: round; stroke-linecap: round; }
 .frame-path .edge { stroke: #fff; stroke-width: 4; }
 .frame-path .line { stroke: #00f; stroke-width: 2; }
@@ -296,6 +298,7 @@ select { min-width: 0; }
   border-radius: 10px;
   background: #0b203be8;
 }
+#studio.helping, #studio.helping * { cursor: var(--cursor-help, help) !important; }
 #help-layer { position: absolute; inset: 0; z-index: 9; pointer-events: none; }
 #help-layer canvas, #help-layer p { position: absolute; margin: 0; }
 #help-layer p { display: grid; place-items: center; align-content: center; color: #00009b; text-align: center; white-space: pre-line; }

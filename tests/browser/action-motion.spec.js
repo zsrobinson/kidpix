@@ -96,8 +96,12 @@ test('formatting preserves a backward text selection and its active end', async 
     editor.focus();
     getSelection().setBaseAndExtent(editor.firstChild, 5, editor.firstChild, 1);
   });
-  const selection = () => page.evaluate(() => ({ anchor: getSelection().anchorOffset,
-    focus: getSelection().focusOffset, text: getSelection().toString() }));
+  // Bold letters move to a node of their own; count from the start of the box.
+  const selection = () => page.evaluate(() => {
+    const chosen = getSelection();
+    const offset = (node, at) => { const span = document.createRange(); span.setStart(document.activeElement, 0); span.setEnd(node, at); return span.toString().length; };
+    return { anchor: offset(chosen.anchorNode, chosen.anchorOffset), focus: offset(chosen.focusNode, chosen.focusOffset), text: chosen.toString() };
+  });
   await control(page, 'bold').click();
   expect(await selection()).toEqual({ anchor: 5, focus: 1, text: 'econ' });
   await page.keyboard.press('Shift+ArrowRight');
@@ -324,7 +328,7 @@ test('Text pointer formatting keeps editable focus and range; object changes res
     const s=getSelection();s.removeAllRanges();s.addRange(r);
   });
   await control(page,'bold').click();
-  expect(await page.evaluate(()=>({text:getSelection().toString(),focus:document.activeElement.className}))).toEqual({text:'ction',focus:'object-text'});
+  expect(await page.evaluate(()=>({text:getSelection().toString(),focus:document.activeElement.classList.contains('object-text')}))).toEqual({text:'ction',focus:true});
   await page.locator('#paper-canvas').click({position:{x:450,y:350}});
   await page.locator('.object-text').last().fill('Second');
   await click(page,'italic');

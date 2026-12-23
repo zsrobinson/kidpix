@@ -425,7 +425,7 @@ export function createScene(root, surface, onChange) {
     if (node && views.get(node)?.key === key) return node;
     node = document.createElement('div');
     const media = picture(kind === 'video' ? thumbnail ?? '' : src, object);
-    const view = { key, type: 'still', media, style: kind === 'video' ? 'object-fit:contain' : '' };
+    const view = { key, type: 'still', media, style: '' };
     media.style.cssText = view.style;
     views.set(node, view);
     node.append(media);
@@ -706,6 +706,7 @@ export function createScene(root, surface, onChange) {
         path: path ?? (mode !== 'text' && object.path?.length ? object.path : null) };
     },
     startDrag(event, corner) { startDrag(event, current(), corner); },
+    get typing() { return Boolean(before && typingOwner && !isFresh(typingOwner.object)); },
     deselect() {
       if (!selected || mode !== 'grab') return;
       selected = null; navigationRevision++;
@@ -1210,11 +1211,10 @@ export function createScene(root, surface, onChange) {
         const opening = frameOpening(object);
         const box = opening ?? { x: 0, y: 0, width: object.width, height: object.height };
         if (width && height && (!(media instanceof HTMLVideoElement) || media.readyState >= 2)) {
-          // Pictures stretch with their box; movies keep their shape in it.
-          const scale = (opening ? Math.max : Math.min)(box.width / width, box.height / height);
-          const stretch = object.kind === 'image' && !opening;
-          const w = stretch ? box.width : width * scale;
-          const h = stretch ? box.height : height * scale;
+          // Pictures and movies stretch with their box; one in a video frame fills its opening.
+          const scale = Math.max(box.width / width, box.height / height);
+          const w = opening ? width * scale : box.width;
+          const h = opening ? height * scale : box.height;
           const x = object.x + box.x;
           const y = object.y + box.y;
           context.save();
@@ -1269,7 +1269,10 @@ export function createScene(root, surface, onChange) {
         }
       });
       previews.clear();
-      selected = objects.find(object => object.id === (textSelection?.objectId ?? textTarget) && object.kind === 'text')?.id ?? null;
+      const kept = selected;
+      selected = objects.find(object => object.id === (textSelection?.objectId ?? textTarget) && object.kind === 'text')?.id
+        // What was being moved or resized is still in hand after Undo.
+        ?? (history && mode === 'grab' && objects.some(object => object.id === kept) ? kept : null);
       render();
       selectionAt(selected, textSelection);
       before = null; beforeRange = null; typingOwner = null;

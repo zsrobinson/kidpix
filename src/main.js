@@ -470,9 +470,11 @@ function remember(entry) {
 function syncHistory() {
   if (!undoStack.length && !redoStack.length) undoFaceRedo = false;
   const kids = preferences?.values.smallKids;
-  for (const control of app.querySelectorAll('[data-action="undo"]')) control.setAttribute('aria-disabled', String(kids || !undoStack.length));
+  // Words being typed can be undone before they join the history.
+  const undoable = Boolean(undoStack.length || scene?.typing);
+  for (const control of app.querySelectorAll('[data-action="undo"]')) control.setAttribute('aria-disabled', String(kids || !undoable));
   for (const control of app.querySelectorAll('[data-action="redo"]')) control.setAttribute('aria-disabled', String(kids || !redoStack.length));
-  app.querySelector('[data-action="undo-face"]').setAttribute('aria-disabled', String(!(undoFaceRedo ? redoStack.length : undoStack.length)));
+  app.querySelector('[data-action="undo-face"]').setAttribute('aria-disabled', String(!(undoFaceRedo ? redoStack.length : undoable)));
 }
 
 function drawForeground() {
@@ -797,7 +799,7 @@ function rename(name) {
   title.dispatchEvent(new Event('input'));
 }
 title.addEventListener('input', pictureChanged);
-$('#objects').addEventListener('scenechange', () => { if (['text', 'grab'].includes(state.tray)) updateActionMotion(); else syncSticker(); });
+$('#objects').addEventListener('scenechange', () => { syncHistory(); if (['text', 'grab'].includes(state.tray)) updateActionMotion(); else syncSticker(); });
 document.addEventListener('selectionchange', () => { if (state.tray === 'text') updateActionMotion(); });
 for (const type of ['pagehide', 'blur']) window.addEventListener(type, () => speech.retire('TextRead'));
 document.addEventListener('visibilitychange', () => { if (document.hidden) speech.retire('TextRead'); });
@@ -1134,7 +1136,7 @@ function showTray() {
       layer.innerHTML += `
         <select class="text-value" id="font" aria-label="Font" style="${place(152, 658, 103, 27)}">${TEXT_FONTS.map(font => `<option value="${escape(font.value)}">${escape(font.label)}</option>`).join('')}</select>
         <input class="text-value" id="font-size" aria-label="Font size" style="${place(300, 660, 34, 28)}" type="number" min="7" max="336" value="${state.textSize}">
-        <select class="text-value" id="text-voice" aria-label="Voice" style="${place(626, 671, 97, 28)}"><option value="">Default Voice</option></select>
+        <select class="text-value" id="text-voice" aria-label="Voice" style="${place(626, 676, 97, 28)}"><option value="">Default Voice</option></select>
         ${TEXT_STEPPERS.map(({ action, label, x, y, symbol }) => button(action, label, x, y, 43, 31)
           .replace('class="', 'class="text-step ').replace('</button>', `${symbol}</button>`)
           .replace('title=', `${textStep(state, action) === null ? 'disabled' : ''} title=`)).join('')}
@@ -1566,12 +1568,14 @@ function playPicture(next = !state.playing) {
   const control = app.querySelector('[data-action="play"]');
   control.setAttribute('aria-pressed', String(next));
   control.setAttribute('aria-label', next ? 'Stop Picture' : 'Play Picture');
+  // Stop is a button of its own in the same place (record 16, script 1045).
+  control.style.backgroundImage = next ? `url("${original('ui/button-animations/1045-0.png')}")` : '';
   if (next) {
     soundPreview?.pause();
     stopTracks(picturePlayers);
     if (preferences.values.addedSounds) picturePlayers = playTracks(state.sound, state.narration);
     if (preferences.values.readText) speech.submit('PicturePlay', scene.speechPayloads());
-    showStatus('Playing picture. Press Play or Esc to stop.');
+    showStatus('');
   } else {
     soundPreview?.pause();
     stopTracks(picturePlayers);
@@ -2577,6 +2581,8 @@ loadNativeUi().then(manifest => {
   if (!manifest) return;
   nativeUi = manifest;
   studio.style.setProperty('--cursor-grab', nativeCursor(manifest, 10008, 'grab'));
+  // Extended Help loads this one for itself (0x1743ca).
+  studio.style.setProperty('--cursor-help', nativeCursor(manifest, 10023, 'help'));
   studio.style.setProperty('--cursor-text', nativeCursor(manifest, 10019, 'text'));
   $('#paint-chrome').classList.add('native');
   $('#paint-chrome').style.backgroundImage = `url("${original('ui/paint-empty.png')}")`;

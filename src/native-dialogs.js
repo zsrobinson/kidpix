@@ -438,6 +438,10 @@ export function askPrint() {
 }
 
 // The original's Export dialog: a name, a format, and the two boxes under it.
+// Typing is optional here, so a tablet's keyboard waits for a tap on the field.
+export const typesFirst = () => !matchMedia('(pointer: coarse)').matches;
+function rest(dialog) { dialog.tabIndex = -1; dialog.setAttribute('autofocus', ''); }
+
 export function askExport({ name, formats, format, stereo = false, small = false, movie = 'movie' }) {
   return openPanel({
     heading: 'Export', width: 560, height: 372,
@@ -455,7 +459,7 @@ export function askExport({ name, formats, format, stereo = false, small = false
       const sync = () => { field('small').disabled = field('format').value !== movie; };
       field('format').addEventListener('change', sync);
       sync();
-      field('name').setAttribute('autofocus', '');
+      if (typesFirst()) field('name').setAttribute('autofocus', ''); else rest(ui.dialog);
       ui.answer = () => ({ name: field('name').value.trim() || name, format: field('format').value, stereo: field('stereo').checked, small: !field('small').disabled && field('small').checked });
       ui.enter = () => ui.close(ui.answer());
       ui.dialog.exportAnswer = ui.answer;
@@ -518,7 +522,7 @@ export function openSpelling({ next, change, learn }) {
         list.scrollTop = 0;
         field.value = found.suggestions[0] ?? found.word;
         ui.dialog.classList.toggle('below', found.above);
-        field.select();
+        if (typesFirst()) field.select();
       };
       const apply = () => { change(field.value.trim()); show(); };
       const optionAt = event => event.target.closest('[role="option"]');
@@ -536,7 +540,7 @@ export function openSpelling({ next, change, learn }) {
         button.addEventListener('click', run);
         side.append(button);
       }
-      field.setAttribute('autofocus', '');
+      if (typesFirst()) field.setAttribute('autofocus', ''); else rest(ui.dialog);
       ui.dialog.classList.add('spelling');
       ui.enter = apply;
       form.append(fields, side);

@@ -23,7 +23,7 @@ import { createAutosave, openDocuments } from './autosave.js';
 import { createPronunciations } from './pronunciations.js';
 import { loadSpeller, wordsIn } from './spelling.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
-import { askDocument, askExport, askFlatten, askFrame, askLetters, askName, askPrint, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel, openSpelling, showProgress } from './native-dialogs.js';
+import { askDocument, askExport, askFlatten, askFrame, askLetters, askName, askPrint, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel, openSpelling, showProgress, typesFirst } from './native-dialogs.js';
 import { printPicture } from './print-slides.js';
 import { encodePicture, pictureFormats } from './picture-files.js';
 import { makeMovie, movieType } from './movie-maker.js';
@@ -382,7 +382,7 @@ function showDialog(heading, message, actions, { name } = {}) {
     area.querySelector('[data-main]').click();
   };
   if (!dialog.open) { nativeRollovers?.cancel(); dialog.showModal(); }
-  field?.select();
+  if (field && !typesFirst()) { dialog.tabIndex = -1; dialog.focus({ preventScroll: true }); } else field?.select();
 }
 
 function showPicker(heading, items, onChoose) {

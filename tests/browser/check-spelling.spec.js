@@ -21,7 +21,9 @@ test('goes through every text box, changing, skipping and learning', async ({ pa
   const word = dialog(page).getByLabel('Unknown word:'), change = dialog(page).getByLabel('Change to:');
   await expect(word).toHaveText('frend');
   await expect(page.locator('#hit-layer [data-action="tray:text"]')).toHaveAttribute('aria-pressed', 'true');
-  await expect(change).toBeFocused();
+  // A tablet's keyboard would cover the page, so there it waits for a tap.
+  const touch = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+  if (touch) await expect(change).not.toBeFocused(); else await expect(change).toBeFocused();
   const above = (await dialog(page).boundingBox()).y;
   const offered = dialog(page).getByRole('listbox', { name: 'Suggestions:' }).getByRole('option');
   await expect(offered.first()).toHaveText('friend');

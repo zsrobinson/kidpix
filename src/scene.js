@@ -705,7 +705,7 @@ export function createScene(root, surface, onChange) {
         animated: Boolean(object.animation) || kind === 'video', playing: previews.has(object.id), loop: Boolean(object.pathLoop),
         path: path ?? (mode !== 'text' && object.path?.length ? object.path : null) };
     },
-    // The letters a check has stopped at, and whether they are high on the page.
+    // The letters a check has stopped at, and whether a dialog fits below them.
     markLetters(id, start, end) {
       const editor = id && editorFor(id), highlights = globalThis.CSS?.highlights;
       highlights?.delete('kidpix-word');
@@ -718,7 +718,7 @@ export function createScene(root, surface, onChange) {
       }
       if (globalThis.Highlight) highlights?.set('kidpix-word', new Highlight(range));
       const word = range.getBoundingClientRect(), page = surface.getBoundingClientRect();
-      return word.top + word.height / 2 < page.top + page.height / 2;
+      return word.top + word.height / 2 < page.top + page.height * .57;
     },
     replaceLetters(id, start, end, letters) {
       flushText();

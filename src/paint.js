@@ -3,7 +3,8 @@ import { pencilPredictions } from './pencil-prediction.js'
 import { interactionOwner, onInteractionInactive } from './interaction-owner.js'
 import { pointerSamples, createPressureInput, pressureFactor, interpolatePressure, nativePressurePoint } from './pointer-samples.js'
 import { brushOpacity, brushSpacing, drawBrushDab } from './paint-brushes.js'
-import { cutoutContours, makeFillRenderer, makeSurface, mixPixels } from './paint-pixels.js'
+import { createMixerWand, mixerWandDab, mixPage } from './mixer-effects.js'
+import { cutoutContours, makeFillRenderer, makeSurface } from './paint-pixels.js'
 import { drawOriginalDab, originalDab, nativeDabPlacement } from './paint-original.js'
 import { createPaintAudio } from './paint-audio.js'
 import { createNativeSprayAssets } from './native-spray-assets.js'
@@ -259,7 +260,7 @@ export function createPaint(canvas, hooks = {}) {
     const { options: brush } = common
     const { art: pieces } = wackyReady(brush.variant)
     if (!pieces) return null
-    const color = brush.color.slice(1).match(/../g).map(value => parseInt(value, 16))
+    const color = channels(brush.color)
     const current = { ...common, type: 'wacky', nativeDabs: true, random: Math.random, step: 0 }
     if (common.dab && common.image) {
       current.nativeTracking = createNativeBrushTracking({ spacing: 1, lineSpacing: 1 })
@@ -313,6 +314,7 @@ export function createPaint(canvas, hooks = {}) {
 
   // Drippy Paint runs its drips off an ordinary round line.
   function brushDab(brush) {
+    if (brush.tool === 'mixer') return brush.mode === 'wand' ? mixerWandDab(brush.variant, brush.sizeIndex ?? 1) : null
     const line = isWacky(brush) && wackyLine(brush.variant)
     if (!line) return originalDab(brush)
     const tier = Math.max(0, Math.min(2, brush.sizeIndex ?? 1))
@@ -555,9 +557,12 @@ export function createPaint(canvas, hooks = {}) {
 
   const nativePoint = point => ({ x: Math.floor(point.x), y: Math.floor(point.y) })
 
+  const channels = color => color.slice(1).match(/../g).map(value => parseInt(value, 16))
+  const mixerSettings = brush => ({ size: Math.max(1, Math.min(3, (brush.sizeIndex ?? 1) + 1)), color: channels(brush.color), option: brush.invertTexture })
+
   function markerStroke(brush, dab) {
     compose(sample, { includeForeground: false })
-    const color = brush.color.slice(1).match(/../g).map(value => parseInt(value, 16))
+    const color = channels(brush.color)
     return createNativeMarkerStroke(sample.getImageData(0, 0, width, height), preview,
       { color, deferUploads: true, density: dab.density, texture: brush.nativeTexture,
         textureBias: dab.textureBias, invertTexture: brush.invertTexture })
@@ -590,6 +595,7 @@ export function createPaint(canvas, hooks = {}) {
   }
 
   function commitPreview(current, kind = current.options.tool) {
+    current.nativeMarker?.finish?.()
     const before = snapshot()
     overlayStrokeTo(art, current)
     clearPreview()
@@ -842,12 +848,7 @@ export function createPaint(canvas, hooks = {}) {
         y: current.last.y + (end.y - current.last.y) * fraction,
         ...(current.pressureInput ? { pressure: interpolatePressure(current.last, end, fraction) } : {}),
       }
-      if (current.type === 'mixer') {
-        compose(sample, { includeForeground: false, includePreview: true })
-        mixPixels(sample, preview, point, brush)
-      } else {
-        drawDab(current, point, targetContext)
-      }
+      drawDab(current, point, targetContext)
       offset += spacing
     }
     current.remainder = (current.remainder + length) % spacing
@@ -1115,6 +1116,10 @@ export function createPaint(canvas, hooks = {}) {
     clearPreview()
     const common = { start: point, end: point, options: brush, pointerId: event.pointerId, image, dab, nativeShapes }
     if (dab?.blendClass === 'marker' && image) common.nativeMarker = markerStroke(brush, dab)
+    if (tool === 'mixer' && brush.mode === 'wand' && image) {
+      compose(sample, { includeForeground: false })
+      common.nativeMarker = createMixerWand(sample.getImageData(0, 0, width, height), preview, variant, mixerSettings(brush))
+    }
 
     if (tool === 'spray' && moving) {
       gesture = { ...common, type: 'native-moving', before: snapshot(), remembered: false }
@@ -1149,11 +1154,11 @@ export function createPaint(canvas, hooks = {}) {
       const current = { ...common, type: 'shape', shape: variant }
       if (variant === 'polygon') pendingShape = { ...current, points: [point] }
       else gesture = current
-    } else if (tool === 'mixer') {
+    } else if (tool === 'mixer' && brush.mode !== 'wand') {
       compose(sample, { includeForeground: false })
-      mixPixels(sample, preview, point, brush)
-      if (brush.mode === 'mega' || variant === 'mega') commitPreview(common)
-      else gesture = { ...common, type: 'mixer', last: point, remainder: 0 }
+      preview.putImageData(mixPage(sample.getImageData(0, 0, width, height), variant,
+        { ...mixerSettings(brush), point: pixelFor(point) }), 0, 0)
+      commitPreview(common)
     } else if (isWacky(brush)) {
       gesture = beginWacky(common, point, event)
       if (gesture) pollWacky()

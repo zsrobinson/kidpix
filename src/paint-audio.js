@@ -79,10 +79,27 @@ const wacky = {
   'fractal-trees': strokes([7379, 0]),
 }
 
+// One press of the Mega Mixer, one sound.
+const mega = {
+  invert: 7411, nuclear: 7398, emboss: 7391, lighten: 7413, sepia: 7404, colorize: 7401, 'color-cycle': 7394,
+  greyscale: 7414, pixellate: 7417, posterize: 7408, solarize: 7402, pinch: 7422, spherize: 7399, weave: 7405,
+  bubble: 7400, burlap: 7419, spin: 7403, shatter: 7410, swirl: 7426, noise: 7392, flip: 7425, mosaic: 7406,
+}
+const passing = strokes([7255, 7256], [0, 0, 7251, 7252])
+const effect = strokes([7255, 7256, 7317], [0, 0, 7251, 7252])
+const wand = {
+  smear: strokes([7295, 0], [7297, 7296, 7295, 7298]),
+  smooth: strokes([7255, 7256], [7252, 7251, 0, 0]),
+  'color-remover': passing,
+  colorizer: passing,
+  inverter: passing,
+}
+
 function soundsFor({ tool, variant = '', mode, fill, ...options }) {
   const name = variant.toLowerCase().replaceAll(' ', '-')
   if (Object.hasOwn(drawing, tool)) return shaping[fill && shaping[`filled-${name}`] ? `filled-${name}` : name] ?? drawing[tool]
   if (tool === 'bucket') return { begin: mode === 'blend' ? 7215 : name === 'solid' ? 7217 : 7216, lingers: true }
+  if (tool === 'mixer') return mode === 'wand' ? wand[name] ?? effect : { begin: mega[name], lingers: true }
   if (tool === 'scissors') return cutting[name]
   if (!['brush', 'paint', 'paintbrush'].includes(tool)) return null
   return mode === 'wacky' ? wacky[name] : realistic[paintBrushIndex({ variant, ...options })]

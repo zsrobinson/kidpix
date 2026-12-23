@@ -1,7 +1,8 @@
 // Everything the Slide Show does: the open show, its screen and player, and
 // the commands and dialogs that connect them to saved work.
 import { rebaseProject } from './library.js';
-import { createSlideShow, showDefaults } from './slide-show.js';
+import { createSlideShow, optionsOf, showDefaults } from './slide-show.js';
+import { chosen } from './slide-transitions.js';
 import { createSlideZone } from './slide-zone.js';
 import { createSlidePlayer } from './slide-player.js';
 import { paginate, printLayouts, printPages } from './print-slides.js';
@@ -26,7 +27,7 @@ export async function thumbnailOf(source, width = 216) {
 }
 
 export function createSlideRoom({ root, playback, library, toStudio, activate, showStatus, touch, enter, editPicture, pickFile, download, sounds,
-  createScene, prepare, speech, playTracks, stopTracks, onChange, preferences }) {
+  createScene, drawLayers, prepare, speech, playTracks, stopTracks, onChange, preferences }) {
   let effects = null, busy = false;
   loadEffects().then(ready => { effects = ready; }).catch(() => {});
   const model = createSlideShow({ defaults: () => {
@@ -108,8 +109,10 @@ export function createSlideRoom({ root, playback, library, toStudio, activate, s
     const picture = rebaseProject(data.picture ?? data);
     model.load(index, { preview: data.preview ?? picture.preview ?? await flatten(picture), picture });
   }
-  // Older files have no preview of their own; draw one from their layers.
-  async function flatten(picture) {
+  async function flatten(picture) { return (await drawPicture(picture)).toDataURL(); }
+  // Older files have no preview of their own; draw one from their layers. The
+  // right eye sees the backdrop's, stickers' and animations' second pictures.
+  async function drawPicture(picture, { rightEye = false } = {}) {
     const canvas = document.createElement('canvas');
     canvas.width = 720; canvas.height = 542;
     const context = canvas.getContext('2d');
@@ -120,8 +123,9 @@ export function createSlideRoom({ root, playback, library, toStudio, activate, s
     const scene = createScene(holder, holder, () => {});
     scene.restore(picture.objects ?? []);
     for (const layer of ['background', 'art', null, 'foreground']) {
-      if (layer === null) { await scene.ready?.(); scene.draw(context); continue; }
-      const source = picture.paint?.[layer];
+      if (layer === null) { await scene.mediaReady(); scene.draw(context, rightEye ? await scene.rightEyeImages() : undefined); continue; }
+      if (rightEye && layer === 'foreground' && picture.backdrop?.layers?.length) { await drawLayers(context, picture.backdrop.layers, true); continue; }
+      const source = rightEye && layer === 'background' && picture.backdrop?.rightSrc || picture.paint?.[layer];
       if (typeof source !== 'string') continue;
       const image = new Image();
       image.src = source;
@@ -129,7 +133,18 @@ export function createSlideRoom({ root, playback, library, toStudio, activate, s
       context.drawImage(image, 0, 0, 720, 542);
     }
     scene.restore([]);
-    return canvas.toDataURL();
+    return canvas;
+  }
+
+  // What the show is as a movie: every page turns by itself, once through.
+  function reels() {
+    const { show } = model, { seconds, slideSounds } = preferences();
+    return { background: backgroundColors[show.background] ?? '#000000', soundtrack: slideSounds ? show.sound?.src : null,
+      reels: model.slides.filter(slot => slot?.picture).map(slot => {
+        const options = optionsOf(slot);
+        return { picture: { ...slot.picture, preview: slot.preview }, transition: options.transition, wave: () => effects?.wave(chosen(options.transitionSound)),
+          sounds: options.playSound && slideSounds, seconds: options.advance === 'seconds' && !show.manual ? options.seconds : null, least: seconds };
+      }) };
   }
 
   async function printShow() {
@@ -248,7 +263,7 @@ export function createSlideRoom({ root, playback, library, toStudio, activate, s
   };
 
   return {
-    commands, model, player, zone, load, removeShow, isShow: data => data?.format === fileFormat && data.version === 1 && Array.isArray(data.slides),
+    commands, model, player, zone, load, drawPicture, reels, removeShow, isShow: data => data?.format === fileFormat && data.version === 1 && Array.isArray(data.slides),
     get busy() { return busy; },
     set open(value) {
       if (!value) player.stop();

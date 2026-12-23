@@ -105,12 +105,12 @@ export function createBundledFontLoader(environment = {}) {
       record.promise.then(value => finish(resolve, value), error => finish(reject, error));
     });
   }
-  const textStyles = snapshot => snapshot.filter(object => object.kind === 'text');
+  const textStyles = snapshot => snapshot.filter(object => object.kind === 'text').flatMap(object => [object, ...object.runs ?? []]);
   function ensureTextFonts(snapshot, options) {
-    const faces = [...new Set(textStyles(snapshot).map(resolveBundledFace).filter(Boolean))];
+    const faces = [...new Set(textStyles(snapshot).map(style => resolveBundledFace(style)).filter(Boolean))];
     return faces.length ? Promise.all(faces.map(face => ensureFace(face, options))) : null;
   }
-  function assertTextFontsReady(snapshot) { textStyles(snapshot).forEach(assertReady); }
+  function assertTextFontsReady(snapshot) { textStyles(snapshot).forEach(style => assertReady(style)); }
   function applyCanvasFont(context, font, style) {
     assertReady(style);
     // WebKit caches a fallback for repeated identical assignments across FontFace registration.

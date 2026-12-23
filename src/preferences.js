@@ -4,7 +4,7 @@ export const defaultPreferences = Object.freeze({
   toolSounds: true, addedSounds: true, readText: true,
   slideSounds: true, slideText: true, transition: 4, transitionSound: 30, seconds: 7, background: 14,
   helpTags: true, speakTags: false, speakTagsAfter: 5, coaching: false, coachingAfter: 15, readAlerts: false,
-  spelling: true,
+  spelling: true, smallKids: false,
   font: 'Arial, Helvetica, sans-serif', textSize: 48,
 });
 

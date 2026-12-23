@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 import { readFile } from 'node:fs/promises';
 import { expectNativePixels, frameFromSourceTime, loadNativeBank, movingLayers } from './helpers/native-pixel-oracle.js';
 
@@ -157,7 +158,8 @@ test('PNG export captures live native motion and live undo/redo restores stable 
   await page.clock.runFor(240);
   await page.getByRole('button', { name: 'Save Picture', exact: true }).click();
   const downloaded = page.waitForEvent('download');
-  await page.getByRole('dialog').getByRole('button', { name: 'Export PNG', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Export…', exact: true }).click();
+  await confirmExport(page);
   const png = await downloaded;
   const path = testInfo.outputPath(png.suggestedFilename());
   await png.saveAs(path);

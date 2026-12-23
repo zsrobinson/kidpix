@@ -32,7 +32,7 @@ export default defineConfig(({ mode, command }) => ({
   publicDir: mode === 'cloudflare' ? false : 'public',
   build: { outDir: mode === 'cloudflare' ? 'dist-cloudflare' : 'dist' },
   cacheDir: '.vite-cache',
-  optimizeDeps: { noDiscovery: true, include: [] },
+  optimizeDeps: { noDiscovery: true, include: ['nspell'] },
   // Research outputs can contain Wine drive mappings and large extracted trees.
   // Keep them out of source watching and never follow their host symlinks.
   server: { watch: { ignored: ['**/artifacts/**', '**/parity/**', '**/dist/**', '**/dist-cloudflare/**'], followSymlinks: false } },

@@ -20,6 +20,7 @@ async function draw(page) {
 test('Extended Help explains what is under the pointer, and the next click only leaves it', async ({ page }) => {
   await control(page, 'help').click();
   await expect(page.locator('#studio')).toHaveClass(/helping/);
+  await expect(page.locator('#paper-canvas')).toHaveCSS('cursor', /10023-0\.png/);
   await control(page, 'save').hover();
   await expect(page.locator('#help-layer')).toContainText(/save/i);
   await control(page, 'save').click();

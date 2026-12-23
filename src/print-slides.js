@@ -22,13 +22,8 @@ export function paginate(slides, layout, orientation, from, to) {
   return pages;
 }
 
-export async function printPages(pages, orientation, { print = () => window.print() } = {}) {
-  const sheet = document.createElement('div');
-  sheet.id = 'print-slides';
-  const page = document.createElement('style');
-  page.textContent = `@page { size: ${orientation}; margin: 10mm; }`;
-  sheet.append(page);
-  for (const { columns, rows, slides } of pages) {
+export function printPages(pages, orientation, options) {
+  return printSheets(pages.map(({ columns, rows, slides }) => {
     const element = document.createElement('div');
     element.className = 'print-page';
     element.style.cssText = `grid-template: repeat(${rows}, minmax(0, 1fr)) / repeat(${columns}, minmax(0, 1fr))`;
@@ -39,8 +34,39 @@ export async function printPages(pages, orientation, { print = () => window.prin
       image.classList.toggle('flipped', flipped);
       element.append(image);
     }
-    sheet.append(element);
+    return element;
+  }), orientation, options);
+}
+
+// A picture prints on one sheet, or across the sheets of a poster to tape
+// together, each as large as the paper allows or at the picture's own size.
+export function printPicture(picture, { across = 1, fit = true, reverse = false } = {}, options) {
+  const width = picture.width / across, height = picture.height / across, scale = Math.ceil(across);
+  const sheets = [];
+  for (let row = 0; row < across; row++) for (let column = 0; column < across; column++) {
+    const part = document.createElement('canvas');
+    part.width = Math.round(width * scale);
+    part.height = Math.round(height * scale);
+    const context = part.getContext('2d');
+    context.imageSmoothingQuality = 'high';
+    if (reverse) { context.translate(part.width, 0); context.scale(-1, 1); }
+    context.drawImage(picture, (reverse ? across - 1 - column : column) * width, row * height, width, height, 0, 0, part.width, part.height);
+    const element = document.createElement('div'), image = document.createElement('img');
+    element.className = `print-page${fit ? '' : ' own-size'}`;
+    image.alt = '';
+    image.src = part.toDataURL();
+    element.append(image);
+    sheets.push(element);
   }
+  return printSheets(sheets, 'landscape', options);
+}
+
+async function printSheets(elements, orientation, { print = () => window.print() } = {}) {
+  const sheet = document.createElement('div');
+  sheet.id = 'print-slides';
+  const page = document.createElement('style');
+  page.textContent = `@page { size: ${orientation}; margin: 10mm; }`;
+  sheet.append(page, ...elements);
   document.body.append(sheet);
   try {
     await Promise.all([...sheet.querySelectorAll('img')].map(image => image.decode().catch(() => {})));

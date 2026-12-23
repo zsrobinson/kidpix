@@ -112,7 +112,7 @@ test('@module BR/block/multinode directional canonical offsets and Unicode',asyn
     return {text:model.text,published,changes,range:[token.anchor,token.focus]};
   });
   expect(result.text).toBe('A😀\nB\nC\n');expect(result.published[0].text).toBe('😀\nB\n');expect(result.range).toEqual([6,2]);
-  expect(result.changes[0]).toEqual({text:'AC\n',anchor:1,focus:1});
+  expect(result.changes[0]).toMatchObject({text:'AC\n',anchor:1,focus:1});
 });
 
 async function expectProgram(page,action,script,frameIndex=0) {

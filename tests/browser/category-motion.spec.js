@@ -1,5 +1,6 @@
 import { canonicalMotionFrame } from './canonical-motion-frame.js';
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { PNG } from 'pngjs';
@@ -267,14 +268,14 @@ test('category changes preserve ink, history, saved document and exported PNG',a
   const history=await page.locator('[data-action="undo"]').first().getAttribute('aria-disabled');
   async function download(choice){
     await page.locator('[data-action="save"]').last().evaluate(b=>b.click());const pending=page.waitForEvent('download');
-    await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();
+    await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();if(choice==='Export…')await confirmExport(page);
     const {readFile}=await import('node:fs/promises');return readFile(await (await pending).path());
   }
-  const doc=JSON.parse(await download('Save to a File')),pngBefore=PNG.sync.read(await download('Export PNG'));
+  const doc=JSON.parse(await download('Save to a File')),pngBefore=PNG.sync.read(await download('Export…'));
   await page.getByRole('button',{name:'Backgrounds',exact:true}).click();await expect(actor(page)).toBeVisible();
   await control(page,'category-step:1').click();await page.locator('#category').selectOption('2');
   expect(await paper.evaluate(c=>c.toDataURL())).toBe(ink);expect(await page.locator('[data-action="undo"]').first().getAttribute('aria-disabled')).toBe(history);
-  expect(JSON.parse(await download('Save to a File'))).toEqual(doc);expect(PNG.sync.read(await download('Export PNG')).data.equals(pngBefore.data)).toBe(true);
+  expect(JSON.parse(await download('Save to a File'))).toEqual(doc);expect(PNG.sync.read(await download('Export…')).data.equals(pngBefore.data)).toBe(true);
   await page.locator('[data-action="undo"]').first().evaluate(b=>b.click());
   await expect.poll(()=>paper.evaluate(c=>c.toDataURL())).toBe(blank);
   await page.locator('[data-action="redo"]').first().evaluate(b=>b.click());

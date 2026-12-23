@@ -21,10 +21,16 @@ import { createObjectFrame } from './object-frame.js';
 import { attachLibraryDrag } from './library-drag.js';
 import { createAutosave, openDocuments } from './autosave.js';
 import { createPronunciations } from './pronunciations.js';
+import { loadSpeller, wordsIn } from './spelling.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
-import { askDocument, askFlatten, askFrame, askLetters, askName, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel } from './native-dialogs.js';
+import { askDocument, askExport, askFlatten, askFrame, askLetters, askName, askPrint, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel, openSpelling, showProgress, typesFirst } from './native-dialogs.js';
+import { printPicture } from './print-slides.js';
+import { encodePicture, pictureFormats } from './picture-files.js';
+import { makeMovie, movieType } from './movie-maker.js';
 import { createMyMedia } from './my-media.js';
+import { askImport, placedGraphic, placedPage } from './import-picture.js';
 import { createSoundRecorder } from './sound-recorder.js';
+import { createClipboard, createLetters, leavesMenu, letterName, letterSize, letterTray, shutToKids } from './small-kids.js';
 import { createTrayArrows, wrapRow } from './tray-arrows.js';
 import { createSlideRoom, thumbnailOf } from './slide-room.js';
 import { makeId } from './id.js';
@@ -57,7 +63,7 @@ const state = {
   tray: 'draw', tools: { draw: 'pencil', paint: 'brush', bucket: 'bucket', mixer: 'mega', grab: 'grab', eraser: 'round' },
   sizes: { draw: 8, paint: 8, mixer: 8, stamp: 8, eraser: 16 },
   drawStyle: 'freehand', selectionStyle: 'freehand', cookie: null, eraserShape: 'round', alt: false, page: 0, effect: 0,
-  color: '#000000', category: 0, libraryPage: 0, media: 'sounds', stamp: null, libraryTab: null, selectedAsset: null,
+  color: '#000000', category: 0, libraryPage: 0, media: 'sounds', stamp: null, letter: 0, libraryTab: null, selectedAsset: null,
   font: 'Arial, Helvetica, sans-serif', textSize: 48, bold: false, italic: false, underline: false, align: 'left', voice: '', playing: false,
   pickColor: false, backdrop: null, sound: null, narration: null,
 };
@@ -74,6 +80,7 @@ let pathPointer = null;
 let nativeUi;
 let nativeSprites;
 let nativeRollovers;
+document.addEventListener('dialogopening', () => nativeRollovers?.cancel());
 let nativeTrays = {};
 let disconnectTraySprites;
 let libraryManifest;
@@ -128,7 +135,7 @@ app.innerHTML = `
           <div id="object-frame" hidden></div>
         </div>
         <output id="slide-count" aria-label="Current slide and number of slides"></output>
-        <input id="picture-title" aria-label="Picture title" value="KidPix1" maxlength="55" spellcheck="false">
+        <input id="picture-title" aria-label="Picture title" value="KidPix1" maxlength="55" spellcheck="false" readonly title="Double-click to save under another name">
         <div id="hit-layer">
           ${toolGroups.map(([id, label, ...rect]) => button(`tray:${id}`, label, ...rect, 'side')).join('')}
           ${libraryGroups.map(([id, label, ...rect]) => button(`tray:${id}`, label, ...rect, 'side')).join('')}
@@ -142,6 +149,7 @@ app.innerHTML = `
         <div id="library-tray" hidden></div>
         <div id="tray-arrows"></div>
         <div id="sound-recorder" hidden></div>
+        <div id="clipboard" role="group" aria-label="Colors" hidden></div>
         <div id="palette" hidden></div>
         <div id="paper-picker" hidden></div>
       </section>
@@ -153,12 +161,12 @@ app.innerHTML = `
             ['new', 'New', 'paint'], ['open', 'Open…', 'paint'], ['slide-new', 'New', 'slides'], ['slide-find', 'Open…', 'slides'],
             ['recent', 'Open Recent', 'paint'], ['ideas', 'Idea Machine…', 'paint'], ['-'],
             ['save', 'Save', 'paint'], ['save-as', 'Save As…', 'paint'], ['save-template', 'Save As Template…', 'paint'], ['slide-save', 'Save', 'slides'], ['slide-save-as', 'Save As…', 'slides'],
-            ['-', 'paint'], ['export', 'Export…', 'paint'], ['stereo', 'Export to 3D…', 'paint'], ['slide-file', 'Save to a File…', 'slides'], ['-'],
+            ['-', 'paint'], ['export', 'Export…', 'paint'], ['stereo', 'Export to 3D…', 'paint'], ['slide-file', 'Save to a File…', 'slides'], ['slide-movie', 'Export…', 'slides'], ['slide-export', 'Export to 3D…', 'slides'], ['-'],
             ['print', 'Print…', 'paint'], ['slide-print', 'Print…', 'slides'],
           ])}
           ${menu('Edit', [
             ['undo', 'Undo'], ['redo', 'Redo'], ['-'], ['edit:cut', 'Cut'], ['edit:copy', 'Copy'], ['edit:paste', 'Paste'], ['select-text', 'Select All Text', 'paint'],
-            ['-', 'paint'], ['spelling', 'Check Spelling As You Type', 'paint'], ['-', 'paint'], ['enlarge', 'Enlarge to Fill Canvas', 'paint'],
+            ['-', 'paint'], ['check-spelling', 'Check Spelling…', 'paint'], ['spelling', 'Check Spelling As You Type', 'paint'], ['-', 'paint'], ['enlarge', 'Enlarge to Fill Canvas', 'paint'],
             ['-', 'slides'], ['slide-delete', 'Delete Slide', 'slides'], ['-'], ['preferences', 'Kid Pix Preferences…'],
           ])}
           ${menu('Import', [
@@ -176,7 +184,7 @@ app.innerHTML = `
             ['slide-background', 'Change Background Color…'], ['slide-sound', 'Change Background Sound…'], ['slide-effect', 'Change Transition Effects…'], ['slide-advance', 'Page Advance Options…'], ['slide-audio', 'Audio Options…'], ['-'],
             ['slide-load', 'Load Picture…'], ['slide-open', 'Edit Picture'], ['slide-blanks', 'Delete Blank Slides'],
           ], 'slides')}
-          ${menu('Go', [['slideshow', 'Go to Slide Show', 'paint'], ['paint-zone', 'Go to Paint Zone', 'slides']])}
+          ${menu('Go', [['slideshow', 'Go to Slide Show', 'paint'], ['paint-zone', 'Go to Paint Zone', 'slides'], ['-', 'paint'], ['small-kids', 'Turn Small Kids Mode On', 'paint']])}
           ${menu('Help', [['help', 'Extended Help'], ['help-tags', 'Turn Help Tags Off'], ['-'], ['about', 'About Kid Pix 3D']])}
           <button type="button" data-action="menu-close" aria-label="Close menus">Close</button>
         </div>
@@ -345,24 +353,36 @@ function showStatus(message, ms = 2200) {
   if (ms && message) notice = setTimeout(() => { status.hidden = true; }, ms);
 }
 
-function showDialog(heading, message, actions) {
+// With a name, every answer but Cancel is handed what was typed for it.
+function showDialog(heading, message, actions, { name } = {}) {
   const words = document.createElement('p');
   words.textContent = message;
   $('#dialog-body').replaceChildren(createHeading(heading), words);
+  const field = name === undefined ? null : Object.assign(document.createElement('input'), { value: name, maxLength: 55, spellcheck: false, className: 'dialog-name' });
+  if (field) { field.setAttribute('aria-label', 'Name'); $('#dialog-body').append(field); }
   const area = $('#dialog-actions');
   area.replaceChildren();
   for (const [label, run] of actions) {
     const control = document.createElement('button');
     control.className = `pack-pill${label === 'Cancel' ? ' cancel' : ''}`;
     control.textContent = label;
+    if (field && label === 'Save Picture') control.dataset.main = '';
     framePill(control);
     control.addEventListener('click', () => {
+      // Safari can leave the keyboard in a field that has gone, away from Undo.
+      field?.blur();
       dialog.close();
-      run?.();
+      run?.(field?.value.trim());
     });
     area.append(control);
   }
+  if (field) field.onkeydown = event => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    area.querySelector('[data-main]').click();
+  };
   if (!dialog.open) { nativeRollovers?.cancel(); dialog.showModal(); }
+  if (field && !typesFirst()) { dialog.tabIndex = -1; dialog.focus({ preventScroll: true }); } else field?.select();
 }
 
 function showPicker(heading, items, onChoose) {
@@ -456,9 +476,12 @@ function remember(entry) {
 
 function syncHistory() {
   if (!undoStack.length && !redoStack.length) undoFaceRedo = false;
-  for (const control of app.querySelectorAll('[data-action="undo"]')) control.setAttribute('aria-disabled', String(!undoStack.length));
-  for (const control of app.querySelectorAll('[data-action="redo"]')) control.setAttribute('aria-disabled', String(!redoStack.length));
-  app.querySelector('[data-action="undo-face"]').setAttribute('aria-disabled', String(!(undoFaceRedo ? redoStack.length : undoStack.length)));
+  const kids = preferences?.values.smallKids;
+  // Words being typed can be undone before they join the history.
+  const undoable = Boolean(undoStack.length || scene?.typing);
+  for (const control of app.querySelectorAll('[data-action="undo"]')) control.setAttribute('aria-disabled', String(kids || !undoable));
+  for (const control of app.querySelectorAll('[data-action="redo"]')) control.setAttribute('aria-disabled', String(kids || !redoStack.length));
+  app.querySelector('[data-action="undo-face"]').setAttribute('aria-disabled', String(!(undoFaceRedo ? redoStack.length : undoable)));
 }
 
 function drawForeground() {
@@ -556,11 +579,17 @@ const paperTextures = ['Smooth', 'Leaf', 'Stones', 'Fern', 'Swirl', 'Mosaic', 'W
 let uiSound;
 let faceAnimation;
 let undoAnimation;
+const clipboard = createClipboard({ layer: $('#clipboard'), onChoose(color) {
+  if (color === state.color) return;
+  playUiAudio(new Audio(original('ui/color-picker-motion/misc-31504.wav')));
+  chooseColor(color);
+} });
 const swatch = new Image();
 swatch.onload = () => drawSwatch(state.color);
 swatch.src = original('ui/swatch-0.png');
 
 function drawSwatch(color) {
+  clipboard.show(color);
   if (!swatch.naturalWidth) return;
   const chip = $('#color-chip');
   const context = chip.getContext('2d');
@@ -656,6 +685,7 @@ function syncTool() {
   });
   if (group === 'mixer') Object.assign(next, { tool: 'mixer', mode: tool, variant: effect });
   if (group === 'stamp') Object.assign(next, { tool: 'stamp', asset: state.stamp?.src, size: state.sizes.stamp * 3 });
+  if (group === 'letters') Object.assign(next, { tool: 'stamp', asset: letters(state.color)[state.letter].canvas, size: letterSize });
   if (group === 'eraser') Object.assign(next, { tool: 'eraser', variant: tool === 'big' ? 'big' : state.eraserShape, mode: effect, size: state.sizes.eraser * 2 });
   if (group === 'eraser' && tool === 'big') firehose?.prepareEffect(effectIndex);
   if (group === 'text') Object.assign(next, { tool: 'text', size: state.textSize });
@@ -689,10 +719,14 @@ function syncTool() {
   canvas.dataset.paintStyle = art;
 }
 
-const libKeys = new Set(['backgrounds', 'stickers', 'toons', 'media', 'stamp']);
+const libKeys = new Set(['backgrounds', 'stickers', 'toons', 'media', 'stamp', 'letters']);
+// Clicking the page stamps with these instead of picking things up.
+const stamps = group => group === 'stamp' || group === 'letters';
+const letters = createLetters({ ready: () => ensureFace(resolveBundledFace('KPX Native Vogel')),
+  onReady: () => { if (state.tray === 'letters') showTray(); } });
 let pressType = 'mouse';
 // The libraries leave the Grab Hand on, so what they add can be moved at once.
-const holdsObjects = (group, tool) => group === 'grab' ? tool === 'grab' : libKeys.has(group) && group !== 'stamp';
+const holdsObjects = (group, tool) => group === 'grab' ? tool === 'grab' : libKeys.has(group) && !stamps(group);
 const trayArt = $('#tray-art');
 const library = $('#library-tray');
 const nativeToolMotion = createNativeToolMotion({
@@ -710,6 +744,11 @@ const nativeSecondaryMotion = createNativeSecondaryMotion({
 $('#tray-buttons').addEventListener('pointerdown', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (state.tray === 'text' && (['bold', 'italic', 'underline', 'speak'].includes(action) || action?.startsWith('text-clipboard:') || action?.startsWith('align:') || action?.startsWith('font-step:') || action?.startsWith('font-size-step:') || action?.startsWith('voice-step:'))
+    && document.activeElement?.matches('.object-text')) event.preventDefault();
+}, { capture: true });
+// So does the color swatch, whose colors go to the chosen letters.
+app.addEventListener('pointerdown', event => {
+  if (state.tray === 'text' && event.target.closest('#color-button, #palette') && !event.target.closest('input')
     && document.activeElement?.matches('.object-text')) event.preventDefault();
 }, { capture: true });
 const textFallbackActions = new Set([...TEXT_STEPPERS, ...VOICE_STEPPERS].map(stepper => stepper.action)
@@ -754,8 +793,20 @@ function readText() {
   speech.submit('TextRead', [{ ...payload, signature: JSON.stringify(payload) }]);
 }
 $('#objects').addEventListener('input', pictureChanged);
+// A double click on the title saves the picture under another name; touch and
+// the keyboard take one press, as the slide show's title does.
+const oneTap = matchMedia('(pointer: coarse)');
+title.addEventListener('mousedown', event => event.preventDefault());
+title.addEventListener('click', () => { if (oneTap.matches) activate('save-as'); });
+title.addEventListener('dblclick', () => { if (!oneTap.matches) activate('save-as'); });
+title.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); activate('save-as'); } });
+function rename(name) {
+  if (!name || name === title.value) return;
+  title.value = name;
+  title.dispatchEvent(new Event('input'));
+}
 title.addEventListener('input', pictureChanged);
-$('#objects').addEventListener('scenechange', () => { if (['text', 'grab'].includes(state.tray)) updateActionMotion(); });
+$('#objects').addEventListener('scenechange', () => { syncHistory(); if (['text', 'grab'].includes(state.tray)) updateActionMotion(); else syncSticker(); });
 document.addEventListener('selectionchange', () => { if (state.tray === 'text') updateActionMotion(); });
 for (const type of ['pagehide', 'blur']) window.addEventListener(type, () => speech.retire('TextRead'));
 document.addEventListener('visibilitychange', () => { if (document.hidden) speech.retire('TextRead'); });
@@ -780,8 +831,9 @@ $('#objects').addEventListener('fontfailure', event => showStatus(`Font unavaila
 function chooseTextStyle(change) {
   const request = ++fontChoice;
   const defaults = JSON.stringify(textStyle()), tray = state.tray;
-  const style = { ...textStyle(), ...change };
+  const style = { ...change };
   if ('textSize' in change) { style.size = change.textSize; delete style.textSize; }
+  const styles = [{ ...textStyle(), ...style }, ...scene.textStylesWith(style)];
   const token = scene.captureTextStyleTarget(style);
   const focus = document.activeElement;
   const commit = () => {
@@ -793,18 +845,19 @@ function chooseTextStyle(change) {
     showStatus(''); syncTextValues(); updateActionMotion(); syncTool();
     return true;
   };
-  if (['legacy', 'loaded'].includes(bundledFaceStatus(style))) { commit(); return; }
+  const waiting = styles.filter(item => !['legacy', 'loaded'].includes(bundledFaceStatus(item)));
+  if (!waiting.length) { commit(); return; }
   // Keep controls and defaults committed while a separate request is pending.
   const select = $('#font');
   if (select) select.value = state.font;
   showStatus('Loading font…');
-  ensureFace(style).then(() => {
+  Promise.all(waiting.map(item => ensureFace(item))).then(() => {
     if (!commit() && request === fontChoice) showStatus('Font choice cancelled. Choose again to retry.');
   }).catch(error => {
     if (request === fontChoice) { showStatus(`Font unavailable: ${error.message}. Choose again to retry.`); syncTextValues(); }
   });
 }
-function applyTextStyle() { textRange.apply(() => scene.setTextStyle(textStyle())); }
+function applyTextStyle(change) { textRange.apply(() => scene.setTextStyle(change)); }
 function syncTextValues() {
   if (state.tray !== 'text') return;
   for (const { action } of [...TEXT_STEPPERS, ...VOICE_STEPPERS]) {
@@ -830,11 +883,20 @@ function navigationState() {
       && !state.playing && !loadingProject && !firehose?.busy && !stickerRequest
       && !document.querySelector('dialog[open]') && $('#playback').hidden };
 }
+// A fresh cutout is what Make Sticker takes; otherwise it is the chosen object.
+const cutoutReady = () => state.tray === 'grab' && state.tools.grab === 'scissors' && Boolean(paint.stickerIdentity);
+function syncSticker() {
+  const stickerIdentity = cutoutReady() ? paint.stickerIdentity : scene.stickerObject;
+  const stickerAvailable = !state.playing && !loadingProject && !firehose?.busy && Boolean(stickerIdentity);
+  for (const control of app.querySelectorAll('[data-action="make-sticker"]')) {
+    control.disabled = !stickerAvailable || preferences.values.smallKids && Boolean(control.closest('#menu-items'));
+  }
+  return { stickerIdentity, stickerAvailable };
+}
 function actionMotionState() {
   const navigation = navigationState();
   for (const control of $('#tray-buttons').querySelectorAll('[data-action^="navigate:"]')) control.disabled = !navigation.navigationAvailable;
-  const stickerAvailable = state.tray === 'grab' && state.tools.grab === 'scissors' && !state.playing && !loadingProject && !firehose?.busy && Boolean(paint.stickerIdentity);
-  for (const control of app.querySelectorAll('[data-action="make-sticker"]')) control.disabled = !stickerAvailable;
+  const { stickerIdentity, stickerAvailable } = syncSticker();
   const capabilities = state.tray === 'grab' && state.tools.grab === 'scissors' ? paint.actionState : scene.actionState;
   if (state.tray === 'text') {
     if (capabilities.textStyle) {
@@ -849,7 +911,7 @@ function actionMotionState() {
     const control = $('#tray-buttons').querySelector(`[data-action="text-clipboard:${action}"]`);
     if (control) control.disabled = state.tray !== 'text' || !textCapabilities[action];
   }
-  return { ...navigation, textCapabilities, textIdentity: JSON.stringify(textTarget), textClipboardGeneration: scene.textClipboard.generation, ...readState(), voice: state.voice, voiceCatalog: voiceCatalog.voices, voiceGeneration: voiceCatalog.generation, font: state.font, textSize: state.textSize, bold: state.bold, italic: state.italic, underline: state.underline, align: state.align, capabilities, stickerAvailable, stickerIdentity: paint.stickerIdentity, target: capabilities.target };
+  return { ...navigation, textCapabilities, textIdentity: JSON.stringify(textTarget), textClipboardGeneration: scene.textClipboard.generation, ...readState(), voice: state.voice, voiceCatalog: voiceCatalog.voices, voiceGeneration: voiceCatalog.generation, font: state.font, textSize: state.textSize, bold: state.bold, italic: state.italic, underline: state.underline, align: state.align, capabilities, stickerAvailable, stickerIdentity, target: capabilities.target };
 }
 const nativeActionMotion = createNativeActionMotion({
   stage: studio, controls: $('#tray-buttons'), resolve: path => original(`ui/${path}`),
@@ -913,7 +975,7 @@ function categoryMotionState() {
   const key = libraryKey(), tab = state.libraryTab;
   const categories = libraryCategories(groups, key, tab);
   const imported = !tab ? myMedia.get(key) : null;
-  return { active: libKeys.has(state.tray) && key !== 'stamps',
+  return { active: libKeys.has(state.tray) && !stamps(state.tray),
     nativeUi: Boolean(nativeUi && libraryManifest?.trays[trayKey(key, tab)]),
     categoryIndex: state.category, categoryCount: categories.length + (imported?.length ? 1 : 0),
     identity: categoryIdentity({key,tab,source:groups[key],categories,imported,categoryIndex:state.category}) };
@@ -962,12 +1024,13 @@ function showLibrary() {
   nativeStampMotion.beforeRender();
   nativeCategoryMotion.beforeRender();
   const key = libraryKey();
-  const categories = [...libraryCategories(groups, key, state.libraryTab)];
+  const categories = key === 'letters' ? [{ name: 'Letters', items: letters(state.color) }] : [...libraryCategories(groups, key, state.libraryTab)];
+  if (key === 'letters') state.selectedAsset = categories[0].items[state.letter];
   const added = myMedia.get(key);
   if (added?.length && !state.libraryTab) categories.push({ name: 'My ' + key[0].toUpperCase() + key.slice(1), items: added });
   const category = categories[state.category] ?? categories[0];
   const items = category?.items ?? [];
-  const nativeTray = libraryManifest?.trays[trayKey(key, state.libraryTab)];
+  const nativeTray = key === 'letters' ? libraryManifest && letterTray : libraryManifest?.trays[trayKey(key, state.libraryTab)];
   const count = nativeTray?.slots.length || 6;
   const pages = Math.max(1, Math.ceil(items.length / count));
   state.libraryPage = Math.min(state.libraryPage, pages - 1);
@@ -985,8 +1048,9 @@ function showLibrary() {
   if (nativeTray) {
     showOriginalLibrary(library, libraryManifest, recorder.open ? { ...nativeTray, controls: {}, selectedName: null } : nativeTray, {
       categories, key, categoryIndex: state.category, page: state.libraryPage, pages, row,
-      selected: state.selectedAsset, stampSize: state.sizes.stamp, tab: state.libraryTab, status: recorder.open ? '' : catalogStatus,
+      selected: state.selectedAsset, stampSize: state.sizes.stamp, color: state.color, tab: state.libraryTab, status: recorder.open ? '' : catalogStatus,
     });
+    if (preferences.values.smallKids) for (const control of library.querySelectorAll('[data-action]')) control.disabled = shutToKids(control.dataset.action);
     nativeStampMotion.update(stampMotionState());
     nativeCategoryMotion.update(categoryMotionState());
     return;
@@ -1079,7 +1143,7 @@ function showTray() {
       layer.innerHTML += `
         <select class="text-value" id="font" aria-label="Font" style="${place(152, 658, 103, 27)}">${TEXT_FONTS.map(font => `<option value="${escape(font.value)}">${escape(font.label)}</option>`).join('')}</select>
         <input class="text-value" id="font-size" aria-label="Font size" style="${place(300, 660, 34, 28)}" type="number" min="7" max="336" value="${state.textSize}">
-        <select class="text-value" id="text-voice" aria-label="Voice" style="${place(626, 671, 97, 28)}"><option value="">Default Voice</option></select>
+        <select class="text-value" id="text-voice" aria-label="Voice" style="${place(626, 676, 97, 28)}"><option value="">Default Voice</option></select>
         ${TEXT_STEPPERS.map(({ action, label, x, y, symbol }) => button(action, label, x, y, 43, 31)
           .replace('class="', 'class="text-step ').replace('</button>', `${symbol}</button>`)
           .replace('title=', `${textStep(state, action) === null ? 'disabled' : ''} title=`)).join('')}
@@ -1108,7 +1172,7 @@ function showTray() {
     }
   }
   for (const control of app.querySelectorAll('.side')) {
-    control.setAttribute('aria-pressed', String(control.dataset.action === `tray:${state.tray}`));
+    control.setAttribute('aria-pressed', String(control.dataset.action === `tray:${tabOf(state.tray)}`));
   }
   refreshTrayMotion();
 }
@@ -1128,31 +1192,41 @@ function refreshTrayMotion() {
     selected: state.tools[state.tray], eraserShape: state.eraserShape, color: state.color, nativeUi });
   updateActionMotion();
   syncTool();
-  nativeToolTabMotion?.updateSelection(state.tray, { reason: 'liveSelection' });
+  nativeToolTabMotion?.updateSelection(tabOf(state.tray), { reason: 'liveSelection' });
+}
+
+// Small Kids Mode keeps its letters behind the Text Tools button.
+const tabOf = tray => tray === 'letters' ? 'text' : tray;
+
+function sayLetter() {
+  soundEngine().play(original(`ui/packs/names/${letterName(state.letter)}.mp3`));
 }
 
 function selectTray(group) {
+  if (group === 'text' && preferences.values.smallKids) group = 'letters';
   openPaper(false);
   objectPlacement = null;
   state.pickColor = false;
   studioColorPicker?.reset();
   state.tray = group;
   state.category = 0;
-  state.libraryPage = 0;
+  state.libraryPage = group === 'letters' ? Math.floor(state.letter / letterTray.slots.length) : 0;
   state.libraryTab = null;
   state.selectedAsset = group === 'stamp' ? state.stamp : null;
   state.page = 0;
   state.effect = 0;
   state.alt = false;
   showTray();
+  if (group === 'letters') sayLetter();
 }
 
 function chooseColor(color) {
   state.color = color;
   studioColorPicker?.setColor(color);
-  if (nativeUi) showTray();
+  if (nativeUi || state.tray === 'letters') showTray();
   drawSwatch(color);
   if (!nativeUi) syncTool();
+  if (state.tray === 'text' && scene.selectedKind() === 'text') applyTextStyle({ color });
 }
 
 function openPaper(open) {
@@ -1231,6 +1305,7 @@ function renderPalette() {
 }
 
 function openPalette(open) {
+  if (open && preferences.values.smallKids) return;
   studioColorPicker ??= createStudioColorPicker({ studio, palette: $('#palette'), trigger: $('#color-button'),
     original, getColor: () => state.color, renderControls: renderPalette, fallback: renderPalette,
     select: chooseColor, preview: drawSwatch,
@@ -1334,7 +1409,14 @@ async function applyAsset(item, point) {
     return;
   }
   try {
-    if (item.group === 'stamps') {
+    if (item.group === 'letters') {
+      state.letter = item.index;
+      state.selectedAsset = item;
+      if (point) await paint.placeAsset(item.src, { ...point, width: letterSize, height: letterSize });
+      highlightLibraryItem(library, item);
+      syncTool();
+      if (!point) sayLetter();
+    } else if (item.group === 'stamps') {
       state.stamp = item;
       state.selectedAsset = item;
       if (point) await paint.placeAsset(item.src, { ...point, width: state.sizes.stamp * 3, height: state.sizes.stamp * 3 });
@@ -1402,6 +1484,7 @@ function placeAt(item, event) {
 attachLibraryDrag({
   library, surface, owner: interactionOwner(document), sizeFor: item => item.group === 'stamps'
     ? { width: state.sizes.stamp * 3, height: state.sizes.stamp * 3 }
+    : item.group === 'letters' ? { width: letterSize, height: letterSize }
     : item.group === 'sounds' ? { width: 72, height: 72 } : placedSize(item),
   itemFor: tile => library.visibleItems?.[Number(tile.dataset.asset)],
   onDrop: placeAt,
@@ -1492,12 +1575,14 @@ function playPicture(next = !state.playing) {
   const control = app.querySelector('[data-action="play"]');
   control.setAttribute('aria-pressed', String(next));
   control.setAttribute('aria-label', next ? 'Stop Picture' : 'Play Picture');
+  // Stop is a button of its own in the same place (record 16, script 1045).
+  control.style.backgroundImage = next ? `url("${original('ui/button-animations/1045-0.png')}")` : '';
   if (next) {
     soundPreview?.pause();
     stopTracks(picturePlayers);
     if (preferences.values.addedSounds) picturePlayers = playTracks(state.sound, state.narration);
     if (preferences.values.readText) speech.submit('PicturePlay', scene.speechPayloads());
-    showStatus('Playing picture. Press Play or Esc to stop.');
+    showStatus('');
   } else {
     soundPreview?.pause();
     stopTracks(picturePlayers);
@@ -1565,6 +1650,37 @@ async function prepareRaster() {
   assertTextFontsReady(snapshot);
   return valid;
 }
+// Goes through every text box, whichever was made first.
+async function checkSpelling() {
+  if (!scene.snapshot().some(object => object.kind === 'text')) { showDialog('Check Spelling', 'Spelling check is completed.', [['OK']]); return; }
+  let speller;
+  showStatus('Opening the dictionary…');
+  try { speller = await loadSpeller(); } catch { showStatus('Could not open the dictionary. Try again.'); return; }
+  showStatus('');
+  if (dialogOpen() || studio.classList.contains('in-slides')) return;
+  selectTray('text');
+  const boxes = scene.snapshot().filter(object => object.kind === 'text').map(object => object.id);
+  let box = 0, at = 0, found = null;
+  const next = () => {
+    for (; box < boxes.length; box++, at = 0) {
+      const object = scene.snapshot().find(item => item.id === boxes[box]);
+      found = object && wordsIn(object.text).find(word => word.start >= at && !speller.correct(word.word));
+      if (!found) continue;
+      at = found.end;
+      return { word: found.word, suggestions: speller.suggest(found.word), above: scene.markLetters(object.id, found.start, found.end) };
+    }
+    return null;
+  };
+  const outcome = await openSpelling({ next, learn: () => speller.learn(found.word),
+    change(letters) {
+      if (letters === found.word) return;
+      scene.replaceLetters(boxes[box], found.start, found.end, letters);
+      at = found.start + letters.length;
+    } });
+  scene.markLetters();
+  if (outcome) showDialog('Check Spelling', 'Spelling check is completed.', [['OK']]);
+}
+
 async function rasterCommand(action) {
   try { const valid = await prepareRaster(); if (valid()) action(); }
   catch (error) { showStatus(`Could not render picture: ${error.message}. Retry the command.`); }
@@ -1678,11 +1794,11 @@ function download(name, content) {
 
 // iPad and phones have no useful download folder for a picture; their share
 // sheet offers Save Image. Anything else, or a refusal, downloads the file.
-async function savePng(name, source) {
-  const blob = await new Promise(resolve => source.toBlob(resolve, 'image/png'));
-  const filename = name.replace(/[\\/:*?"<>|]/g, '_');
+const fileName = name => name.replace(/[\\/:*?"<>|]/g, '_');
+async function saveFile(name, blob) {
+  const filename = fileName(name);
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare) {
-    const files = [new File([blob], filename, { type: 'image/png' })];
+    const files = [new File([blob], filename, { type: blob.type })];
     if (navigator.canShare({ files })) {
       try { await navigator.share({ files }); return; }
       catch (error) { if (error?.name === 'AbortError') return; }
@@ -1721,19 +1837,16 @@ async function restoreProject(data) {
   } finally { loadingProject = false; }
 }
 
-async function exportStereo() {
-  if (!state.backdrop?.rightSrc) {
-    showStatus('Choose a 3D background to export a red/cyan picture.');
-    return;
-  }
-  try {
-    const valid = await prepareRaster();
-    const left = createComposite();
-    const stateImage = paint.save();
-    const right = document.createElement('canvas');
-    right.width = canvas.width;
-    right.height = canvas.height;
-    const context = right.getContext('2d');
+async function stereoComposite() {
+  const valid = await prepareRaster();
+  const left = createComposite();
+  const stateImage = paint.save();
+  const right = document.createElement('canvas');
+  right.width = canvas.width;
+  right.height = canvas.height;
+  const context = right.getContext('2d');
+  // Stickers and animations have depth of their own on any background.
+  if (state.backdrop?.rightSrc) {
     const background = new Image();
     const ink = new Image();
     background.src = state.backdrop.rightSrc;
@@ -1741,22 +1854,72 @@ async function exportStereo() {
     await Promise.all([background.decode(), ink.decode()]);
     context.drawImage(background, 0, 0, right.width, right.height);
     context.drawImage(ink, 0, 0, right.width, right.height);
-    const rightImages = await scene.rightEyeImages();
-    if (!valid()) return;
-    scene.draw(context, rightImages);
-    if (state.backdrop.layers?.length) await drawLayers(context, state.backdrop.layers, true);
-    else paint.renderForegroundTo(context);
-    if (!valid()) return;
-    const lctx = left.getContext('2d');
-    const ldata = lctx.getImageData(0, 0, left.width, left.height);
-    const rdata = context.getImageData(0, 0, right.width, right.height);
-    for (let i = 0; i < ldata.data.length; i += 4) {
-      ldata.data[i + 1] = rdata.data[i + 1];
-      ldata.data[i + 2] = rdata.data[i + 2];
-    }
-    lctx.putImageData(ldata, 0, 0);
-    await savePng(`${title.value || 'Kid Pix'} 3D.png`, left);
-  } catch { showStatus('Could not export the 3D picture.'); }
+  } else paint.renderTo(context, { includeForeground: false });
+  const rightImages = await scene.rightEyeImages();
+  if (!valid()) return null;
+  scene.draw(context, rightImages);
+  if (state.backdrop?.layers?.length) await drawLayers(context, state.backdrop.layers, true);
+  else paint.renderForegroundTo(context);
+  if (!valid()) return null;
+  joinEyes(left, right);
+  return left;
+}
+// Red for the left eye, green and blue for the right.
+function joinEyes(left, right) {
+  const context = left.getContext('2d');
+  const pixels = context.getImageData(0, 0, left.width, left.height);
+  const { data } = right.getContext('2d').getImageData(0, 0, right.width, right.height);
+  for (let i = 0; i < data.length; i += 4) {
+    pixels.data[i + 1] = data[i + 1];
+    pixels.data[i + 2] = data[i + 2];
+  }
+  context.putImageData(pixels, 0, 0);
+}
+// Export writes a picture in the chosen format, or films it with everything
+// in it moving. The 3D button opens the same dialog with its box checked.
+const exporting = { picture: 'png', show: 'movie', small: false };
+const movieFormat = () => movieType() ? [['movie', 'Movie']] : [];
+const extension = blob => blob.type === 'video/mp4' ? 'mp4' : 'webm';
+async function exportPicture(stereo) {
+  if (state.playing) playPicture(false);
+  const answer = await askExport({ name: `${title.value || 'Kid Pix'}${stereo ? ' 3D' : ''}`, formats: [...pictureFormats, ...movieFormat()],
+    format: exporting.picture, stereo, small: exporting.small });
+  if (!answer) return;
+  exporting.picture = answer.format;
+  if (answer.format === 'movie') { await exportMovie(answer, { reels: [{ picture: project(), sounds: preferences.values.addedSounds }] }); return; }
+  const save = async canvas => { if (canvas) await saveFile(`${answer.name}.${answer.format}`, await encodePicture(canvas, answer.format)); };
+  if (answer.stereo) await stereoComposite().then(save).catch(() => showStatus('Could not export the 3D picture.'));
+  else await rasterCommand(() => save(createComposite()).catch(() => showStatus('Could not export the picture.')));
+}
+async function exportShow(stereo) {
+  const { model } = slideRoom, picture = model.slot()?.picture;
+  if (!model.count) { showStatus('Add a picture with the Flipbook button first.'); return; }
+  const formats = [...movieFormat(), ...picture ? pictureFormats.map(([id, label]) => [id, `${label} of This Slide`]) : []];
+  if (!formats.length) { showStatus('Choose a slide with a picture to export it.'); return; }
+  const format = formats.some(([id]) => id === exporting.show) ? exporting.show : formats[0][0];
+  const answer = await askExport({ name: `${model.show.title || 'Slide Show'}${stereo ? ' 3D' : ''}`, formats, format, stereo, small: exporting.small });
+  if (!answer) return;
+  exporting.show = answer.format;
+  if (answer.format === 'movie') { await exportMovie(answer, slideRoom.reels()); return; }
+  try {
+    const left = await slideRoom.drawPicture(picture);
+    if (answer.stereo) joinEyes(left, await slideRoom.drawPicture(picture, { rightEye: true }));
+    await saveFile(`${answer.name}.${answer.format}`, await encodePicture(left, answer.format));
+  } catch { showStatus(answer.stereo ? 'Could not export the 3D picture.' : 'Could not export the picture.'); }
+}
+async function exportMovie({ name, stereo, small }, film) {
+  exporting.small = small;
+  soundPreview?.pause();
+  let blob;
+  try {
+    blob = await showProgress('Exporting', 'Your movie takes as long to make as it does to watch.', control => makeMovie({ ...film, ...control, stereo, small, createScene, drawLayers,
+      prepare: picture => ensureTextFonts(picture.objects ?? []),
+      load: async src => { const response = await fetch(src); if (!response.ok) throw new Error('Sound unavailable'); return response.arrayBuffer(); } }));
+  } catch (error) { if (error?.name !== 'AbortError') showStatus('Could not make the movie.'); return; }
+  const file = `${name}.${extension(blob)}`;
+  // A share sheet only opens from a tap, and the last one was a movie ago.
+  if (!matchMedia('(pointer: coarse)').matches) saveFile(file, blob);
+  else showDialog('Export', 'Your movie is ready.', [['Cancel'], ['Save Movie', () => saveFile(file, blob)]]);
 }
 
 function toStudio(event) {
@@ -1790,7 +1953,7 @@ const slideRoom = createSlideRoom({
   enter: open => openSlides(open),
   editPicture: picture => restoreProject(picture),
   sounds: () => (groups.sounds ?? []).flatMap(group => group.items),
-  createScene, prepare: picture => ensureTextFonts(picture.objects ?? []), speech, playTracks, stopTracks,
+  createScene, drawLayers, prepare: picture => ensureTextFonts(picture.objects ?? []), speech, playTracks, stopTracks,
   onChange: () => { syncSlideMenu(); syncSlideCount(); }, preferences: () => preferences.values,
 });
 
@@ -1822,7 +1985,7 @@ function helpTopicOf(element) {
   return helpTopic(action, view);
 }
 const dialogOpen = () => Boolean(document.querySelector('dialog[open]'));
-const coachingTrays = { draw: 'Draw', paint: 'Paint', bucket: 'Fill', mixer: 'Mix', stamp: 'Stamp', text: 'Text', grab: 'Grab', eraser: 'Eraser',
+const coachingTrays = { draw: 'Draw', paint: 'Paint', bucket: 'Fill', mixer: 'Mix', stamp: 'Stamp', text: 'Text', letters: 'Text', grab: 'Grab', eraser: 'Eraser',
   backgrounds: 'Backgrounds', stickers: 'Stickers', toons: 'Animations', media: 'Sounds' };
 const help = createNativeHelp({
   studio, topicOf: helpTopicOf, tagsOn: () => preferences.values.helpTags,
@@ -1838,6 +2001,15 @@ function syncPreferences() {
   soundEngine().muted = !preferences.values.toolSounds;
   help.wait();
   $('#menu-items [data-action="help-tags"]').textContent = `Turn Help Tags ${preferences.values.helpTags ? 'Off' : 'On'}`;
+  const kids = preferences.values.smallKids;
+  $('#menu-items [data-action="small-kids"]').textContent = `Turn Small Kids Mode ${kids ? 'Off' : 'On'}`;
+  for (const control of menuItems.querySelectorAll('details [data-action]')) control.disabled = kids && leavesMenu(control.dataset.action);
+  syncSticker();
+  for (const name of ['print', 'slideshow']) $(`#hit-layer [data-action="${name}"]`).disabled = kids;
+  // Easel button 1049 rests on its pressed picture while it is shut.
+  $('#hit-layer [data-action="print"]').style.backgroundImage = kids ? `url("${original('ui/print-2.png')}")` : '';
+  $('#clipboard').hidden = !kids;
+  $('#color-button').hidden = kids;
   scene.spelling = preferences.values.spelling;
   const spelling = $('#menu-items [data-action="spelling"]');
   spelling.setAttribute('role', 'menuitemcheckbox');
@@ -1972,15 +2144,16 @@ const commands = {
     else if (pictureId) savePicture().catch(saveFailed);
     else commands['save-as']();
   },
-  'save-as': () => showDialog('Save Picture', 'Keep the picture on this device, save a file you can move, or export an image.', [
+  'save-as': () => showDialog('Save Picture As', 'Keep the picture on this device, save a file you can move, or export an image.', [
     ['Cancel'],
-    ['Export PNG', () => commands.export()],
-    ['Save Picture', () => savePicture({ as: true }).catch(saveFailed)],
-    ['Save to a File', () => {
+    ['Export…', name => { rename(name); commands.export(); }],
+    ['Save Picture', name => { rename(name); savePicture({ as: true }).catch(saveFailed); }],
+    ['Save to a File', name => {
+      rename(name);
       download(`${title.value || 'Kid Pix'}.kidpix-web`, new Blob([JSON.stringify(project())], { type: 'application/json' }));
       unsaved = false;
     }],
-  ]),
+  ], { name: title.value }),
   open: () => saveFirst('opening another one', async () => {
     const generation = pictureGeneration;
     const answer = await askDocument({ heading: 'Open Picture', entries: await savedWork.list('picture').catch(() => []), empty: 'Pictures you save appear here.', action: 'Open', other: 'From a File', remove: true });
@@ -2080,15 +2253,25 @@ const commands = {
     teach: (word, sound) => pronunciations.teach(word, sound),
   }).then(() => speech.retire('Pronounce')),
   'select-text': () => { scene.selectAllText(); },
+  'check-spelling': checkSpelling,
   spelling: () => preferences.set({ spelling: !preferences.values.spelling }),
-  export: () => rasterCommand(() => savePng(`${title.value || 'Kid Pix'}.png`, createComposite())),
-  print: () => rasterCommand(() => window.print()),
-  stereo: exportStereo,
+  export: () => exportPicture(false),
+  print: async () => {
+    const choice = await askPrint();
+    if (choice) rasterCommand(() => { printPicture(createComposite(), choice).catch(() => showStatus('Could not print the picture.')); });
+  },
+  stereo: () => exportPicture(true),
   clear: clearPicture,
   play: () => { if (!state.playing) playUiSound(1003); playPicture(); },
   speak: readText,
   help: () => { help.active = !help.active; },
   preferences: async () => { const answer = await askPreferences(preferences.values); if (answer) preferences.set(answer); },
+  'small-kids': () => {
+    preferences.set({ smallKids: !preferences.values.smallKids });
+    if (preferences.values.smallKids) { openPalette(false); state.pickColor = false; }
+    syncHistory();
+    if (tabOf(state.tray) === 'text') selectTray('text'); else showTray();
+  },
   'help-tags': () => preferences.set({ helpTags: !preferences.values.helpTags }),
   about: () => showDialog('KID PIX 3D', `Version ${__APP_VERSION__}. Paint Zone and Slide Show with artwork and libraries from the Mac trial.`, [['OK']]),
   palette: () => openPalette(true),
@@ -2124,7 +2307,7 @@ const commands = {
   },
   bold: () => chooseTextStyle({ bold: !state.bold }),
   italic: () => chooseTextStyle({ italic: !state.italic }),
-  underline: () => { state.underline = !state.underline; applyTextStyle(); showTray(); },
+  underline: () => { state.underline = !state.underline; applyTextStyle({ underline: state.underline }); showTray(); },
   'pencil-preview': () => {
     const enabled = pencilPreview.toggle();
     $('[data-action="pencil-preview"]').setAttribute('aria-checked', String(enabled));
@@ -2141,10 +2324,8 @@ const commands = {
   }),
   slideshow: () => { playUiSound(1031); openSlides(true); },
   'paint-zone': () => openSlides(false),
-  'slide-export': () => {
-    const slide = slideRoom.model.slot();
-    if (slide?.picture) download(`${slide.picture.title || 'Slide'}.png`, slide.preview);
-  },
+  'slide-export': () => exportShow(true),
+  'slide-movie': () => exportShow(false),
   'slide-help': () => commands.help(),
   ...slideRoom.commands,
 };
@@ -2160,7 +2341,17 @@ function retireSticker() { stickerEpoch++; stickerRequest = null; }
 for (const type of ['blur', 'pagehide']) window.addEventListener(type, retireSticker);
 document.addEventListener('visibilitychange', () => { if (document.hidden) retireSticker(); });
 window.addEventListener('keydown', event => { if (event.key === 'Escape') retireSticker(); });
+async function makeObjectSticker() {
+  if (state.playing || loadingProject || firehose?.busy) return;
+  try {
+    await scene.makeSticker(() => {
+      state.tools.grab = 'grab';
+      if (state.tray === 'grab') showTray(); else selectTray('grab');
+    });
+  } catch { showStatus('Could not make that sticker.'); }
+}
 async function makeSticker() {
+  if (!stickerRequest && !cutoutReady()) return makeObjectSticker();
   if (stickerRequest || state.tray !== 'grab' || state.tools.grab !== 'scissors' || state.playing || loadingProject || firehose?.busy) return;
   const capture = paint.captureSticker();
   if (!capture) return;
@@ -2201,6 +2392,7 @@ async function makeSticker() {
 }
 
 async function activate(action) {
+  if (preferences.values.smallKids && shutToKids(action)) return;
   if (slideRoom.open) action = slideActions[action] ?? action;
   if (action.startsWith('navigate:')) {
     const navigation = navigationState();
@@ -2217,7 +2409,7 @@ async function activate(action) {
   if (id === 'recorder') { recorder.press(value); return; }
   if (id === 'flatten') { flattenObjects(value).catch(error => showStatus(`Could not flatten that: ${error.message}`)); return; }
   if (id === 'recent') { saveFirst('opening another one', () => openSaved(value).catch(() => showStatus('Could not open that picture.'))); return; }
-  if (id === 'tray') { if (!nativeLibraryMotion?.ownsCue(action) && !nativeToolTabMotion?.ownsCue(action)) playUiSound(libKeys.has(value) && value !== 'stamp' ? 1000 : 1002); stopMicrophone(); selectTray(value); if (value === 'paint' && state.tools.paint === 'sound') enableMicrophone(); nativeToolTabMotion?.completeActivation(); }
+  if (id === 'tray') { if (!nativeLibraryMotion?.ownsCue(action) && !nativeToolTabMotion?.ownsCue(action)) playUiSound(libKeys.has(value) && !stamps(value) ? 1000 : 1002); stopMicrophone(); selectTray(value); if (value === 'paint' && state.tools.paint === 'sound') enableMicrophone(); nativeToolTabMotion?.completeActivation(); }
   else if (id === 'tool') {
     if (value === 'spray') paint.resetNativeSpray();
     state.tools[group] = value;
@@ -2270,11 +2462,11 @@ async function activate(action) {
   } else if (id === 'voice-step') {
     actionMotionState();
     const uri = voiceStep(state.voice, Number(value), voiceCatalog.voices);
-    if (uri !== null) { state.voice = uri; applyTextStyle(); updateActionMotion(); syncTool(); }
+    if (uri !== null) { state.voice = uri; applyTextStyle({ voice: uri }); updateActionMotion(); syncTool(); }
   } else if (id === 'font-step' || id === 'font-size-step') {
     const change = textStep(state, `${id}:${value}`);
     if (change) chooseTextStyle(change);
-  } else if (id === 'align') { state.align = value; applyTextStyle(); showTray(); }
+  } else if (id === 'align') { state.align = value; applyTextStyle({ align: value }); showTray(); }
   else if (id === 'edit') doEdit(value);
   else {
     try { nativeCommandMotion?.beforeActivation(id); commands[id]?.(value); }
@@ -2291,7 +2483,7 @@ app.addEventListener('click', event => {
       state.selectedAsset = item;
       setAssetPicked(true);
       highlightLibraryItem(library, item);
-      if (state.tray === 'stamp' || event.detail === 0) applyAsset(item);
+      if (stamps(state.tray) || event.detail === 0) applyAsset(item);
       else if (!placementHinted && pressType !== 'mouse' && ['stickers', 'toons', 'movies'].includes(item.group)) {
         placementHinted = true;
         showStatus('Drag it onto the page, or tap where you want it.', 3500);
@@ -2320,7 +2512,7 @@ library.addEventListener('dblclick', event => {
   const item = library.visibleItems?.[Number(control?.dataset.asset)];
   if (!item) return;
   if (state.tray === 'stamp') commands['stamp-edit']();
-  else applyAsset(item);
+  else if (state.tray !== 'letters') applyAsset(item);
 });
 app.addEventListener('change', async event => {
   const generation = pictureGeneration;
@@ -2352,7 +2544,7 @@ app.addEventListener('change', async event => {
       if (size === null) return;
       state.textSize = size; target.value = size;
     }
-    applyTextStyle();
+    applyTextStyle(target.id === 'text-voice' ? { voice: state.voice } : { size: state.textSize });
     syncTextValues();
     syncTool();
   } else if (target.id === 'picture-file') {
@@ -2375,21 +2567,32 @@ app.addEventListener('change', async event => {
     target.value = '';
     if (!file) return;
     try {
-      const src = await readData(file);
-      if (generation !== pictureGeneration || firehose.busy) return;
-      if (importKind === 'image') {
-        await paint.loadImage(src);
+      const kind = importKind, group = `${kind}s`, name = file.name.replace(/\.[^.]+$/, '');
+      let src = await readData(file), how, keep = true;
+      const stale = () => generation !== pictureGeneration || firehose.busy;
+      if (stale()) return;
+      const image = kind === 'image' || kind === 'background' ? new Image() : null;
+      if (image) { image.src = src; await image.decode(); }
+      if (kind !== 'movie') {
+        const answer = await askImport({ kind, name, src, image });
+        if (!answer || stale()) return;
+        ({ how, keep } = answer);
+      }
+      if (kind === 'image') {
+        await applyAsset({ id: makeId(), name, group: 'stickers', ...placedGraphic(image, how, file.type) });
         return;
       }
-      const group = `${importKind}s`;
+      if (kind === 'background') src = placedPage(image, how);
       const item = {
-        id: makeId(), name: file.name, group, src, personal: true,
-        thumbnail: importKind === 'background' ? src : importKind === 'sound' ? original('ui/packs/imported-sound.webp') : await posterOf(src),
-        mediaType: { sound: 'audio', movie: 'video', background: 'image' }[importKind],
+        id: makeId(), name, group, src, personal: true,
+        thumbnail: kind === 'background' ? src : kind === 'sound' ? original('ui/packs/imported-sound.webp') : await posterOf(src),
+        mediaType: { sound: 'audio', movie: 'video', background: 'image' }[kind],
       };
-      myMedia.add(item);
-      state.selectedAsset = item;
-      if (libKeys.has(state.tray) && libraryKey() === group) showMine(item);
+      if (keep) {
+        myMedia.add(item);
+        state.selectedAsset = item;
+        if (libKeys.has(state.tray) && libraryKey() === group) showMine(item);
+      }
       await applyAsset(item);
     } catch { showStatus('Could not open that file.'); }
   }
@@ -2430,7 +2633,7 @@ document.addEventListener('keydown', event => {
   const typing = event.target.matches('input,textarea,select') || event.target.isContentEditable;
   if (typing && !((event.metaKey || event.ctrlKey) && typingShortcuts.has(event.key.toLowerCase()))) return;
   if (slideRoom.keydown(event)) return;
-  if (['Enter', 'Return'].includes(event.key) && libKeys.has(state.tray) && state.tray !== 'stamp' && !event.target.closest('button') && state.selectedAsset) {
+  if (['Enter', 'Return'].includes(event.key) && libKeys.has(state.tray) && !stamps(state.tray) && !event.target.closest('button') && state.selectedAsset) {
     event.preventDefault();
     applyAsset(state.selectedAsset);
     return;
@@ -2441,7 +2644,11 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     scene.nudge(...arrow);
   } else if (event.metaKey || event.ctrlKey) {
-    const command = shortcutFor(event);
+    let command = shortcutFor(event);
+    if (preferences.values.smallKids) {
+      if (['undo', 'redo'].includes(command)) command = 'undo-face';
+      else if (command && !['save', 'new'].includes(command) && leavesMenu(command)) command = null;
+    }
     if (command) {
       event.preventDefault();
       activate(command);
@@ -2462,6 +2669,8 @@ loadNativeUi().then(manifest => {
   if (!manifest) return;
   nativeUi = manifest;
   studio.style.setProperty('--cursor-grab', nativeCursor(manifest, 10008, 'grab'));
+  // Extended Help loads this one for itself (0x1743ca).
+  studio.style.setProperty('--cursor-help', nativeCursor(manifest, 10023, 'help'));
   studio.style.setProperty('--cursor-text', nativeCursor(manifest, 10019, 'text'));
   $('#paint-chrome').classList.add('native');
   $('#paint-chrome').style.backgroundImage = `url("${original('ui/paint-empty.png')}")`;

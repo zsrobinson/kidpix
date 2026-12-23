@@ -24,8 +24,8 @@ const ring = (count, radius) => Array.from({ length: count }, (_, i) => {
   const r = radius(i);
   return [Math.cos(angle) * r, Math.sin(angle) * r];
 });
-const heart = Array.from({ length: 40 }, (_, i) => {
-  const t = i * Math.PI / 20;
+const heart = Array.from({ length: 120 }, (_, i) => {
+  const t = i * Math.PI / 60;
   return [16 * Math.sin(t) ** 3 / 16,
     -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t) + 2.5) / 16];
 });

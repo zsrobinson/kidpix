@@ -44,6 +44,7 @@ function coordinator({failure,stale=false}={}){
  const context={window:{addEventListener(){}},document:{addEventListener(){}},pictureGeneration:1,loadingProject:false,firehose:{busy:false},state,canvas:{},undoStack:undo,redoStack:redo,undoFaceRedo:false,
   paint:{captureSticker:()=>selected?capture:null,validateSticker:()=>valid,consumeSticker:()=>{selected=false;return true},restoreStickerSelection:()=>{selected=true}},
   scene:{stickerIdentity:'scene:1',prepareSticker:async()=>{await decode;return {}},suspend:()=>({rollback(){objects.length=0},release(){}}),insertPreparedSticker(){objects.push('sticker');if(failure==='insert')throw Error('modeled insertion failure');return {before:[],after:['sticker']}}},
+  cutoutReady:()=>selected,
   showTray(){if(failure==='tool'&&state.tools.grab==='grab')throw Error('modeled tool failure')},remember(entry){undo.push(entry);redo.length=0;if(failure==='history')throw Error('modeled history failure')},syncHistory(){},updateActionMotion(){},showStatus(){}};
  vm.createContext(context);vm.runInContext(code,context);
  return {context,objects,undo,redo,state,get selected(){return selected},release(){if(stale)valid=false;releaseDecode()}};

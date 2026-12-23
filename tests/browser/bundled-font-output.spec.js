@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 const click = (page, action) => page.locator(`[data-action="${action}"]`).last().evaluate(node => node.click());
+const confirmPrint = page => page.locator('dialog[open]').getByRole('button', { name: 'Print', exact: true }).click();
 const object = { id: 'font', kind: 'text', x: 100, y: 100, width: 235, height: 100, text: 'Font output', font: 'KPX Native Catchup', size: 32, color: '#000000' };
 async function open(page, data) {
   await page.locator('#picture-file').setInputFiles({ name: 'fonts.kidpix-web', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
@@ -11,22 +13,32 @@ async function gate(page) {
   await page.route('**/fonts/*.ttf?*', async route => { calls++; await held; await route.continue(); });
   return { release, calls: () => calls };
 }
+const range = page => page.evaluate(() => {
+  // Letters of different styles sit in different nodes; count from the start of the box.
+  const editor = document.activeElement.closest('.object-text'), selection = getSelection();
+  const offset = (node, at) => { const span = document.createRange(); span.setStart(editor, 0); span.setEnd(node, at); return span.toString().length; };
+  return [ offset(selection.anchorNode, selection.anchorOffset), offset(selection.focusNode, selection.focusOffset)];
+});
 for (const offsets of [[2, 8], [8, 2], [5, 5]]) test(`cold arrow retains editor directional range ${offsets}`, async ({ page }) => {
   await start(page); await page.locator('#paper-canvas').click({ position: { x: 160, y: 140 } });
-  await page.locator('.object-text').fill('continued typing'); await page.locator('#font').selectOption('monospace');
+  await page.locator('.object-text').fill('continued typing'); await page.locator('.object-text').selectText(); await page.locator('#font').selectOption('monospace');
   await page.locator('.object-text').evaluate((editor, [a, f]) => { editor.focus(); getSelection().setBaseAndExtent(editor.firstChild, a, editor.firstChild, f); }, offsets);
   const held = await gate(page); await page.locator('[data-action="font-step:1"]').click(); await expect.poll(held.calls).toBe(1);
-  held.release(); await expect(page.locator('.object-text')).toHaveCSS('font-family', /^"?KPX Native Catchup"?$/);
+  held.release(); await expect(page.locator('#font')).toHaveValue('KPX Native Catchup');
+  // Only the chosen letters change; with just a caret, the next ones typed do.
+  const changed = page.locator('.object-text [data-run]').filter({ hasText: offsets[0] === offsets[1] ? 'X' : 'ntinue' });
+  if (offsets[0] !== offsets[1]) await expect(changed).toHaveCSS('font-family', /^"?KPX Native Catchup"?$/);
   await expect(page.locator('.object-text')).toBeFocused();
-  expect(await page.evaluate(() => [getSelection().anchorOffset, getSelection().focusOffset])).toEqual(offsets);
-  await click(page, 'undo'); await expect(page.locator('.object-text')).toBeFocused();
-  expect(await page.evaluate(() => [getSelection().anchorOffset, getSelection().focusOffset])).toEqual(offsets);
-  await click(page, 'redo'); await expect(page.locator('.object-text')).toBeFocused();
-  expect(await page.evaluate(() => [getSelection().anchorOffset, getSelection().focusOffset])).toEqual(offsets);
+  expect(await range(page)).toEqual(offsets);
+  if (offsets[0] !== offsets[1]) for (const action of ['undo', 'redo']) {
+    await click(page, action); await expect(page.locator('.object-text')).toBeFocused();
+    expect(await range(page)).toEqual(offsets);
+  }
   await page.keyboard.type('X'); await expect(page.locator('.object-text')).toContainText('X');
+  if (offsets[0] === offsets[1]) await expect(changed).toHaveText('X');
 });
 test('bounded timeout does not commit and retry is usable', async ({ page }) => {
-  await start(page); await page.locator('#paper-canvas').click({ position: { x: 160, y: 140 } }); await page.locator('.object-text').fill('timeout');
+  await start(page); await page.locator('#paper-canvas').click({ position: { x: 160, y: 140 } }); await page.locator('.object-text').fill('timeout'); await page.locator('.object-text').selectText();
   const held = await gate(page); await page.locator('#font').selectOption('KPX Native Catchup');
   await expect(page.locator('#status')).toContainText('timed out', { timeout: 15000 });
   await expect(page.locator('.object-text')).toHaveCSS('font-family', 'Arial, Helvetica, sans-serif');
@@ -40,9 +52,9 @@ for (const command of ['export', 'print', 'flipbook']) test(`${command} fails vi
   await expect.poll(() => calls).toBeGreaterThan(0);
   let downloads = 0; page.on('download', () => downloads++);
   await page.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; });
-  await click(page, command); await expect(page.locator('#status')).toContainText('Retry');
+  await click(page, command); if (command === 'print') await confirmPrint(page); if (command === 'export') await confirmExport(page); await expect(page.locator('#status')).toContainText('Retry');
   expect(downloads).toBe(0); expect(await page.evaluate(() => window.printCalls)).toBe(0);
-  await page.unroute('**/fonts/*.ttf?*'); await click(page, command);
+  await page.unroute('**/fonts/*.ttf?*'); await click(page, command); if (command === 'print') await confirmPrint(page); if (command === 'export') await confirmExport(page);
   if (command === 'export') await expect.poll(() => downloads).toBe(1);
   if (command === 'print') await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
   if (command === 'flipbook') await expect(page.locator('#status')).toContainText('Picture added as slide 1');
@@ -50,7 +62,7 @@ for (const command of ['export', 'print', 'flipbook']) test(`${command} fails vi
 test('unrelated pending choice does not block committed raster output', async ({ page }) => {
   await start(page); await page.locator('#paper-canvas').click({ position: { x: 160, y: 140 } }); await page.locator('.object-text').fill('legacy');
   const held = await gate(page); await page.locator('#font').selectOption('KPX Native Catchup'); await expect.poll(held.calls).toBe(1);
-  const downloaded = page.waitForEvent('download'); await click(page, 'export'); await downloaded; held.release();
+  const downloaded = page.waitForEvent('download'); await click(page, 'export'); await confirmExport(page); await downloaded; held.release();
 });
 test('slide advance preflights only its frozen picture and stop retires pending work', async ({ page }) => {
   await start(page); const held = await gate(page);
@@ -70,11 +82,11 @@ test('stereo later image wait cannot mix documents', async ({ page }) => {
   await open(page, data); await expect(page.locator('.object-text')).toHaveText('Font output');
   // Exercise the existing command without exposing a new product control.
   await page.evaluate(() => { const button = document.createElement('button'); button.dataset.action = 'stereo'; button.id = 'stereo-test'; document.querySelector('#app').append(button); });
-  let downloads = 0; page.on('download', () => downloads++); await click(page, 'stereo'); await expect.poll(() => requested).toBe(true);
+  let downloads = 0; page.on('download', () => downloads++); await click(page, 'stereo'); await confirmExport(page); await expect.poll(() => requested).toBe(true);
   await open(page, { ...picture(), objects: [] }); await expect(page.locator('.object-text')).toHaveCount(0);
   release(); await page.waitForTimeout(250); expect(downloads).toBe(0);
   await open(page, data); await expect(page.locator('.object-text')).toHaveText('Font output');
-  const output = page.waitForEvent('download'); await click(page, 'stereo'); await output; expect(downloads).toBe(1);
+  const output = page.waitForEvent('download'); await click(page, 'stereo'); await confirmExport(page); await output; expect(downloads).toBe(1);
 });
 test('@module scene tokens reject forged/reentrant owners and freeze intended patch', async ({ page }) => {
   await page.goto('/');

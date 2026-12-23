@@ -19,8 +19,14 @@ async function object(page) {
   await start(page);
   await page.locator('#paper-canvas').click({position:{x:150,y:140}});
   await page.locator('.object-text').fill('Second');
+  await page.locator('.object-text').selectText();
 }
-const range = page => page.evaluate(() => ({ anchor:getSelection().anchorOffset, focus:getSelection().focusOffset }));
+const range = page => page.evaluate(() => {
+  // Letters of different styles sit in different nodes; count from the start of the box.
+  const editor = document.activeElement.closest('.object-text'), selection = getSelection();
+  const offset = (node, at) => { const span = document.createRange(); span.setStart(editor, 0); span.setEnd(node, at); return span.toString().length; };
+  return { anchor: offset(selection.anchorNode, selection.anchorOffset), focus: offset(selection.focusNode, selection.focusOffset) };
+});
 test('preset bounds and typed custom value; real numeric/select focus and keyboard',async ({page}) => {
   await object(page);
   const input = page.locator('#font-size');
@@ -192,7 +198,7 @@ test('held arrows cancel outside, pointercancel, blur, keyboard repeat and targe
   await page.evaluate(()=>window.dispatchEvent(new Event('blur'))); await page.keyboard.up('Space');
   await expect(page.locator('#font-size')).toHaveValue('72');
   // Clear of the first box, which grows taller in some engines.
-  await page.locator('#paper-canvas').click({position:{x:460,y:430}}); await page.locator('.object-text').last().fill('Other');
+  await page.locator('#paper-canvas').click({position:{x:460,y:430}}); await page.locator('.object-text').last().fill('Other'); await page.locator('.object-text').last().selectText();
   await control(page,'font-size-step:1').hover(); await page.mouse.down();
   await page.locator('.object-text').first().focus(); await page.mouse.up();
   await expect(page.locator('.object-text').first()).toHaveCSS('font-size','72px');
@@ -200,7 +206,7 @@ test('held arrows cancel outside, pointercancel, blur, keyboard repeat and targe
 });
 test('selected object and undo redo refresh values without replacing a focused input',async ({page}) => {
   await object(page); await page.locator('#font-size').fill('42'); await page.locator('#font-size').press('Tab');
-  await page.locator('#paper-canvas').click({position:{x:420,y:320}}); await page.locator('.object-text').last().fill('Other');
+  await page.locator('#paper-canvas').click({position:{x:420,y:320}}); await page.locator('.object-text').last().fill('Other'); await page.locator('.object-text').last().selectText();
   await page.locator('#font-size').fill('96'); await page.locator('#font-size').press('Tab');
   await click(page,'undo');
   await expect(page.locator('.object-text').last()).toHaveCSS('font-size','42px');
@@ -216,6 +222,7 @@ test('saved unknown font and size survive selection and undo without coercion',a
   await page.locator('.object-text').focus(); await expect(page.locator('#font')).toHaveValue('Missing Saved Family');
   await expect(control(page,'font-step:-1')).toBeDisabled(); await expect(control(page,'font-step:1')).toBeDisabled();
   await expect(page.locator('#font-size')).toHaveValue('42');
+  await page.locator('.object-text').selectText();
   await page.locator('#font').selectOption('serif'); await click(page,'undo');
   await page.locator('.object-text').focus(); await expect(page.locator('#font')).toHaveValue('Missing Saved Family');
   await expect(page.locator('#font-size')).toHaveValue('42');

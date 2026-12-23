@@ -359,11 +359,32 @@ def export_video(data, output):
         (output / f"video-{name}.png").write_bytes(files[f"videocapture/resources/{source}_l_n_a.png"])
 
 
+def export_small_kids(data, output):
+    """Small Kids Mode: the letter tray, the clipboard's colour patch and the characters' names."""
+    tools = ui.mohawk((data / "Tools/Tp.MHK").read_bytes())
+    tray = Image.new("RGBA", (1024, 768))
+    for script in (18039, 18034, 18028, 18031):
+        ui.render_script(tray, tools, script)
+    tray.crop((113, 608, 930, 776)).save(output.parent / "libraries/letters.png")
+    clipboard = ui.mohawk((data / "LittlePicker.MHK").read_bytes())[b"tBMH", 1500]
+    patch = clipboard[struct.unpack_from(">I", clipboard, 12)[0]:]
+    width, height, stride, _ = struct.unpack_from(">4H", patch)
+    shade = Image.frombytes("L", (width, height), patch[8:8 + stride * height], "raw", "L", stride)
+    Image.merge("RGBA", [Image.new("L", shade.size)] * 3 + [shade]).save(output / "clipboard-patch.png")
+    folder = output / "names"
+    folder.mkdir(exist_ok=True)
+    for cue in (*range(22000, 22042), 22090, 22091, 22092):
+        wave = folder / f"{cue}.wav"
+        ui.pcm_sound(tools[b"tWAV", cue], wave)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wave, "-ac", "1", "-b:a", "64k", wave.with_suffix(".mp3")], check=True)
+        wave.unlink()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("data", type=Path, help="Data folder of the installed program")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "public/original/ui/packs")
-    parser.add_argument("--only", help="Export just this pack (a control archive's name, effects, help, pictures, video or objects)")
+    parser.add_argument("--only", help="Export just this pack (a control archive's name, effects, help, pictures, video, kids or objects)")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     wanted = lambda name: args.only in (None, name)
@@ -382,6 +403,8 @@ if __name__ == "__main__":
         export_frame(args.data, args.output)
     if wanted("video"):
         export_video(args.data, args.output)
+    if wanted("kids"):
+        export_small_kids(args.data, args.output)
     if wanted("objects"):
         export_strip(args.data, "Buttons.MHK", 7000, 32, (30, 28), args.output / "object-frame.webp")
         export_strip(args.data, "PuffEffect.MHK", 1250, 7, (96, 96), args.output / "puff.webp")

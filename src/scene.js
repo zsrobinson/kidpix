@@ -5,6 +5,7 @@ import { editorText } from './editor-text.js';
 import { interactionOwner, onInteractionInactive } from './interaction-owner.js';
 import { makeId } from './id.js';
 import { frameAtTime, loadFilm } from './film.js';
+import { characterKeys, fontOf, layoutRuns, lineHeight, replaceText, restyle, runsBetween, styleAt, styleCss, styleRuns, textChange, textStylesOf } from './text-runs.js';
 
 const sceneWidth = 720;
 const sceneHeight = 542;
@@ -23,6 +24,7 @@ function frameOpening(object) {
 // The original counts a path as closed when it ends this near its start.
 const closedPath = 10;
 const videoStep = 1 / 30;
+const stickerStep = 20;
 
 function pathPosition(object, elapsed) {
   const path = object.path;
@@ -82,7 +84,7 @@ export function createScene(root, surface, onChange) {
   function syncRangeRevision() {
     const selection = root.ownerDocument.getSelection();
     const next = selection && [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
-    if (!lastRange || next?.some((value, index) => value !== lastRange[index])) { lastRange = next; rangeRevision++; }
+    if (!lastRange || next?.some((value, index) => value !== lastRange[index])) { lastRange = next; rangeRevision++; dropNextStyle(); }
   }
   root.ownerDocument.addEventListener('selectionchange', syncRangeRevision, inputOptions);
   let mode = 'paint';
@@ -98,8 +100,10 @@ export function createScene(root, surface, onChange) {
   const previews = new Map();
   let api = null;
   let readRevision = 0, readIdentity;
-  let spelling = true;
+  let spelling = true, silent = false;
   let live = null;
+  // A style chosen with only a caret waits for the next letters typed there.
+  let nextStyle = null;
   const showFrame = () => api?.onFrame?.();
   const notify = () => { sceneRevision++; root.dispatchEvent(new Event('scenechange')); showFrame(); };
 
@@ -122,8 +126,19 @@ export function createScene(root, surface, onChange) {
     root.ownerDocument.getSelection().setBaseAndExtent(...model.point(range.anchor), ...model.point(range.focus));
     return !disposed && documentEpoch === epoch && editorFor(id) === editor;
   }
+  // A box nobody has typed in yet is not part of the picture's history.
+  const isFresh = object => Boolean(before && object?.kind === 'text' && !object.text.trim() && !before.some(item => item.id === object.id));
+  function dropFresh() {
+    const object = objects.find(isFresh);
+    if (!object) return;
+    objects = objects.filter(item => item !== object);
+    if (selected === object.id) selected = null;
+    nodeFor(object.id)?.remove();
+    before = null; beforeRange = null; typingOwner = null;
+    showFrame();
+  }
   function flushText() {
-    if (!before) return;
+    if (!before || isFresh(current())) return;
     const prior = before, range = beforeRange;
     before = null; beforeRange = null; typingOwner = null;
     if (JSON.stringify(prior) !== JSON.stringify(objects)) return changed(prior, {
@@ -132,22 +147,23 @@ export function createScene(root, surface, onChange) {
   const textClipboard = createTextClipboard({ epoch: () => documentEpoch,
     current: () => ({ id: current()?.id, editor: editorFor(current()?.id), revision: textRevision,
       editable: !disposed && mode === 'text' && !playing && !suspended && current()?.kind === 'text' }),
-    replace(token, next) {
+    runsFor: (token, start, end) => runsBetween(current(), start, end),
+    replace(token, { edit, ...next }) {
       if (JSON.stringify(textClipboard.target()) !== JSON.stringify(token)) return false;
       flushText();
       if (JSON.stringify(textClipboard.target()) !== JSON.stringify(token)) return false;
       const prior = snapshot(), object = current(), editor = editorFor(object.id);
-      const nodes = [...editor.childNodes], oldText = object.text;
+      const nodes = [...editor.childNodes], old = structuredClone(object);
       const ownsEdit = () => !disposed && documentEpoch === token.documentEpoch
         && objects.includes(object) && editorFor(object.id) === editor;
       try {
-        object.text = next.text; editor.textContent = next.text; textRevision++;
+        replaceText(object, edit.start, edit.end, edit.inserted, edit.runs); fillText(editor, object); textRevision++;
         if (!selectionAt(object.id, next) || !ownsEdit()) return false;
       } catch {
         // Focus/selection callbacks can replace the scene. Leave that document
         // intact rather than restoring or journaling this retired editor.
         if (!ownsEdit()) return false;
-        object.text = oldText; editor.replaceChildren(...nodes); textRevision++;
+        delete object.runs; Object.assign(object, old); fillText(editor, object); editor.replaceChildren(...nodes); textRevision++;
         try { selectionAt(object.id, token); } catch { /* Retain the original editor on selection failure. */ }
         before = null; beforeRange = null; typingOwner = null;
         notify();
@@ -222,6 +238,29 @@ export function createScene(root, surface, onChange) {
     return true;
   }
 
+  function drawRuns(context, object) {
+    const measure = (style, text) => {
+      applyCanvasFont(context, fontOf(style), style);
+      const box = context.measureText(text), { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = box;
+      const lead = (style.size * lineHeight - ascent - descent) / 2;
+      return { width: box.width, above: ascent + lead, below: descent + lead };
+    };
+    context.textBaseline = 'alphabetic';
+    let y = object.y;
+    for (const line of layoutRuns(object, measure)) {
+      const spare = Math.max(0, object.width - line.width);
+      let x = object.x + (object.align === 'center' ? spare / 2 : object.align === 'right' ? spare : 0);
+      for (const { text, style, width } of line.parts) {
+        applyCanvasFont(context, fontOf(style), style);
+        context.fillStyle = style.color;
+        context.fillText(text, x, y + line.above);
+        if (style.underline) context.fillRect(x, y + line.above + style.size * .1, width, Math.max(1, style.size / 18));
+        x += width;
+      }
+      y += line.height;
+    }
+  }
+
   const nodeFor = id => [...root.children].find(node => node.dataset.object === id);
   const setBox = (node, { x, y, width, height }) => Object.assign(node.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
 
@@ -233,19 +272,97 @@ export function createScene(root, surface, onChange) {
     editor.parentNode.style.height = `${object.height}px`;
   }
 
+  // Letters of one style sit in the box itself; mixed ones each in a span.
+  function fillText(text, object) {
+    const runs = object.runs && styleRuns(object);
+    text.classList.toggle('mixed', Boolean(runs));
+    text.dataset.run = runs ? '' : styleCss(object);
+    // The box's own letter size would otherwise prop up lines of smaller ones.
+    const own = runs ? { ...object, size: Math.min(...runs.map(run => run.size)), underline: false } : object;
+    text.style.cssText = `${styleCss(own)};text-align:${object.align || 'left'}`;
+    if (runs) {
+      text.replaceChildren(...runs.map(run => {
+        const span = document.createElement('span');
+        span.dataset.run = span.style.cssText = styleCss(run);
+        span.textContent = object.text.slice(run.start, run.end);
+        return span;
+      }));
+    } else if (text.childNodes.length !== 1 || text.firstChild.data !== object.text) text.textContent = object.text;
+  }
+  // Moving the caret, or choosing letters, gives up the style waiting there.
+  function dropNextStyle() {
+    if (!nextStyle) return;
+    const editor = editorFor(nextStyle.id), selection = root.ownerDocument.getSelection();
+    if (!editor || !selection?.isCollapsed || !editor.contains(selection.anchorNode)
+      || editorText(editor).offset(selection.anchorNode, selection.anchorOffset) !== nextStyle.at) nextStyle = null;
+  }
+  // The same, keeping the caret and whatever has the keys.
+  function refillText(object) {
+    const text = editorFor(object.id), doc = root.ownerDocument, selection = doc.getSelection(), active = doc.activeElement;
+    const inside = selection?.rangeCount && text.contains(selection.anchorNode) && text.contains(selection.focusNode);
+    const { offset } = editorText(text);
+    const range = inside && { anchor: offset(selection.anchorNode, selection.anchorOffset), focus: offset(selection.focusNode, selection.focusOffset) };
+    fillText(text, object);
+    if (!range) return;
+    selectionAt(object.id, range, false);
+    if (doc.activeElement !== active) active?.focus?.({ preventScroll: true });
+  }
+  // Whether the browser put what was typed in letters of the right style.
+  function showsRuns(text, object) {
+    const { offset } = editorText(text), shown = [];
+    const walk = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const node = walk.currentNode, start = offset(node, 0), style = node.parentElement.closest('[data-run]')?.dataset.run;
+      for (let index = 0; index < node.length; index++) shown[start + index] = style;
+    }
+    return styleRuns(object).every(run => {
+      const style = styleCss(run);
+      for (let at = run.start; at < run.end; at++) if (shown[at] !== undefined && shown[at] !== style) return false;
+      return true;
+    });
+  }
+  function takeTyping(text, object, composing) {
+    const model = editorText(text), selection = root.ownerDocument.getSelection();
+    const caret = text.contains(selection?.focusNode) ? model.offset(selection.focusNode, selection.focusOffset) : undefined;
+    const { start, end, inserted } = textChange(object.text, model.text, caret ?? model.text.length);
+    const chosen = nextStyle?.id === object.id && nextStyle.at === start && inserted ? nextStyle.style : null;
+    if (inserted || end > start) replaceText(object, start, end, inserted, chosen && [{ length: inserted.length, ...chosen }]);
+    // Letters still being composed belong to the keyboard until they settle.
+    if (composing) return;
+    if (inserted) nextStyle = null;
+    if ((object.runs || text.classList.contains('mixed') || chosen) && !showsRuns(text, object)) refillText(object);
+  }
+  function shownTextStyle(object) {
+    const target = mode === 'text' ? textClipboard.target() : null;
+    if (target?.objectId !== object.id) return styleAt(object, 0);
+    const at = Math.min(target.anchor, target.focus);
+    if (target.anchor !== target.focus) return styleAt(object, at + 1);
+    return nextStyle?.id === object.id && nextStyle.at === at ? nextStyle.style : styleAt(object, at);
+  }
+  // Chosen letters take a style at once. With only a caret, the next letters
+  // typed there do (0x10bb98, 0x1081f8). An empty or unopened box takes it whole.
+  function styleText(object, change) {
+    const target = mode === 'text' && object.text ? textClipboard.target() : null;
+    const letters = Object.fromEntries(characterKeys.filter(key => key in change).map(key => [key, change[key]]));
+    for (const key of ['align', 'voice']) if (key in change) object[key] = change[key];
+    if (target?.objectId !== object.id) restyle(object, letters);
+    else if (target.anchor !== target.focus) restyle(object, letters, Math.min(target.anchor, target.focus), Math.max(target.anchor, target.focus));
+    else if (Object.keys(letters).length) nextStyle = { id: object.id, at: target.focus, style: { ...shownTextStyle(object), ...letters } };
+  }
+
   function textNode(object) {
     const node = document.createElement('div');
     const text = document.createElement('div');
     const editorEpoch = documentEpoch;
     text.className = 'object-text';
-    text.style.cssText = `font-family:${object.font};font-size:${object.size}px;color:${object.color};font-weight:${object.bold ? 'bold' : 'normal'};font-style:${object.italic ? 'italic' : 'normal'};text-decoration:${object.underline ? 'underline' : 'none'};text-align:${object.align || 'left'}`;
-    text.textContent = object.text;
+    fillText(text, object);
     node.append(text);
     if (mode !== 'text' || playing) return node;
     text.contentEditable = 'plaintext-only';
     text.setAttribute('aria-label', 'Picture text');
     text.spellcheck = spelling;
     text.addEventListener('focus', () => {
+      if (!isFresh(object)) dropFresh();
       before ??= snapshot();
       navigationRevision++;
       selected = object.id;
@@ -257,24 +374,23 @@ export function createScene(root, surface, onChange) {
       before ??= snapshot();
       if (before.find(item => item.id === object.id)?.text === object.text) beforeRange = textClipboard.target();
     });
-    text.addEventListener('input', () => {
+    const typed = event => {
       before ??= snapshot();
-      object.text = editorText(text).text;
+      takeTyping(text, object, event.isComposing);
       typingOwner = { object, editor: text, epoch: editorEpoch };
       textRevision++; navigationRevision++;
       fitText(object, text);
       notify();
-    });
-    text.addEventListener('blur', () => {
-      if (before) {
-        const prior = before.find(item => item.id === object.id);
-        if (!prior && !object.text.trim()) {
-          objects = objects.filter(item => item !== object);
-          if (selected === object.id) selected = null;
-          node.remove();
-          showFrame();
-        } else if (prior?.text !== object.text) flushText();
+    };
+    text.addEventListener('input', typed);
+    text.addEventListener('compositionend', typed);
+    text.addEventListener('blur', event => {
+      if (isFresh(object)) {
+        // Choosing its letters or color first leaves an empty box waiting.
+        if (!event.relatedTarget?.closest?.('#tray-buttons, #color-button, #palette')) dropFresh();
+        return;
       }
+      if (before && before.find(item => item.id === object.id)?.text !== object.text) flushText();
       before = null; beforeRange = null; typingOwner = null;
     });
     return node;
@@ -309,7 +425,7 @@ export function createScene(root, surface, onChange) {
     if (node && views.get(node)?.key === key) return node;
     node = document.createElement('div');
     const media = picture(kind === 'video' ? thumbnail ?? '' : src, object);
-    const view = { key, type: 'still', media, style: kind === 'video' ? 'object-fit:contain' : '' };
+    const view = { key, type: 'still', media, style: '' };
     media.style.cssText = view.style;
     views.set(node, view);
     node.append(media);
@@ -397,7 +513,7 @@ export function createScene(root, surface, onChange) {
       if (type !== 'video') return;
       const { media } = view;
       media.loop = playing || !previews.get(object.id)?.once;
-      media.muted = false;
+      media.muted = silent;
       if (moving) {
         if (suspended) suspendedVideos.add(media);
         if (!view.moving) media.play().catch(() => {});
@@ -478,6 +594,7 @@ export function createScene(root, surface, onChange) {
   }
 
   function add(object) {
+    dropFresh();
     flushText();
     const prior = snapshot();
     object.id = makeId();
@@ -491,8 +608,7 @@ export function createScene(root, surface, onChange) {
     if (event.button !== 0 || drag || !object || playing || !inputOwner.claim(event, root)) return;
     event.preventDefault();
     if (mode === 'grab') selected = object.id;
-    // A box nobody has typed in yet is not part of the picture's history.
-    const fresh = before && !object.text?.trim() && !before.some(item => item.id === object.id);
+    const fresh = isFresh(object);
     if (!fresh) flushText();
     navigationRevision++;
     const { x, y, width, height } = object;
@@ -589,7 +705,35 @@ export function createScene(root, surface, onChange) {
         animated: Boolean(object.animation) || kind === 'video', playing: previews.has(object.id), loop: Boolean(object.pathLoop),
         path: path ?? (mode !== 'text' && object.path?.length ? object.path : null) };
     },
+    // The letters a check has stopped at, and whether a dialog fits below them.
+    markLetters(id, start, end) {
+      const editor = id && editorFor(id), highlights = globalThis.CSS?.highlights;
+      highlights?.delete('kidpix-word');
+      if (!editor) return false;
+      const range = document.createRange(), walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      let at = 0, begun = false;
+      for (let node; (node = walker.nextNode()); at += node.length) {
+        if (!begun && start < at + node.length) { range.setStart(node, start - at); begun = true; }
+        if (begun && end <= at + node.length) { range.setEnd(node, end - at); break; }
+      }
+      if (globalThis.Highlight) highlights?.set('kidpix-word', new Highlight(range));
+      const word = range.getBoundingClientRect(), page = surface.getBoundingClientRect();
+      return word.top + word.height / 2 < page.top + page.height * .57;
+    },
+    replaceLetters(id, start, end, letters) {
+      flushText();
+      const object = objects.find(item => item.id === id);
+      if (!object || object.kind !== 'text') return;
+      const prior = snapshot();
+      replaceText(object, start, end, letters);
+      textRevision++;
+      render();
+      fitText(object);
+      changed(prior);
+      notify();
+    },
     startDrag(event, corner) { startDrag(event, current(), corner); },
+    get typing() { return Boolean(before && typingOwner && !isFresh(typingOwner.object)); },
     deselect() {
       if (!selected || mode !== 'grab') return;
       selected = null; navigationRevision++;
@@ -632,7 +776,47 @@ export function createScene(root, surface, onChange) {
       await Promise.all([...root.children].map(async node => {
         const view = views.get(node);
         if (view?.wants) { await view.loading; await view.painting; }
+        // A movie has nothing to draw until its first frame is here.
+        const media = view?.type === 'video' && view.media;
+        if (media && media.readyState < 2 && !media.error) await new Promise(resolve => {
+          const done = () => { clearTimeout(limit); resolve(); }, limit = setTimeout(done, 5000);
+          for (const type of ['loadeddata', 'error']) media.addEventListener(type, done, { once: true });
+        });
       }));
+    },
+    set silent(value) { silent = value; },
+    // Seconds until everything in the picture has moved once.
+    async playingTime() {
+      const times = await Promise.all(objects.map(async object => {
+        const path = object.path?.length ? (object.pathDuration || 3300) / 1000 : 0;
+        if (object.kind === 'video') return Math.max(path, await new Promise(resolve => {
+          const probe = document.createElement('video');
+          const done = () => { clearTimeout(limit); resolve(Number.isFinite(probe.duration) ? probe.duration : 0); probe.removeAttribute('src'); }, limit = setTimeout(done, 5000);
+          probe.preload = 'metadata'; probe.muted = true;
+          for (const type of ['loadedmetadata', 'error']) probe.addEventListener(type, done, { once: true });
+          probe.src = object.src;
+        }));
+        const film = object.animation && await loadFilm(object.animation).catch(() => null);
+        return Math.max(path, (film?.duration ?? 0) / 1000);
+      }));
+      return Math.max(0, ...times);
+    },
+    // The right eye's pictures while playing: animations have a second film.
+    async rightEye() {
+      const fixed = await api.rightEyeImages(), films = new Map();
+      for (const object of objects) if (object.rightAnimation) await loadFilm(object.rightAnimation).then(film => films.set(object.id, { film, canvas: film.canvas(), index: -1 }), () => {});
+      return { now() {
+        const pictures = new Map(fixed);
+        for (const node of root.children) {
+          const right = films.get(node.dataset.object), view = views.get(node);
+          if (!right || view?.type !== 'film') continue;
+          const index = Math.min(view.index ?? 0, right.film.frames.length - 1);
+          if (right.index < 0 || index !== right.index && !right.painting)
+            right.painting = right.film.paint(right.canvas, index).then(() => { right.index = index; }, () => {}).finally(() => { right.painting = null; });
+          if (right.index >= 0) pictures.set(node.dataset.object, right.canvas);
+        }
+        return pictures;
+      } };
     },
     textClipboard, flushText, stepSelection,
     get navigation() {
@@ -711,6 +895,37 @@ export function createScene(root, surface, onChange) {
         width: raster.width, height: raster.height });
       return { before: prior, after: snapshot(), beforeSelected: priorSelected, afterSelected: selected };
     },
+    // Text, movies and whatever has more than one frame can be made into
+    // stickers; a sticker already is one (0x32858).
+    get stickerObject() {
+      const object = current();
+      return object && !disposed && !playing
+        && (object.kind === 'text' ? Boolean(object.text.trim()) : object.kind === 'video' || Boolean(object.animation)) ? object.id : null;
+    },
+    // The frame that is showing, as a sticker a little down and right of it.
+    async makeSticker(shown) {
+      const source = objects.find(object => object.id === this.stickerObject);
+      if (!source || suspended || drag || path) return false;
+      const media = nodeFor(source.id)?.firstChild;
+      const natural = source.kind === 'image' ? (media instanceof HTMLCanvasElement ? media.width : media?.naturalWidth) || 0 : 0;
+      const scale = Math.max(1, natural / source.width);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(source.width * scale); canvas.height = Math.round(source.height * scale);
+      const context = canvas.getContext('2d');
+      context.scale(canvas.width / source.width, canvas.height / source.height);
+      context.translate(-parseFloat(nodeFor(source.id).style.left), -parseFloat(nodeFor(source.id).style.top));
+      this.draw(context, null, [source.id]);
+      const image = new Image(), epoch = documentEpoch;
+      image.src = canvas.toDataURL('image/png');
+      await image.decode();
+      if (epoch !== documentEpoch || this.stickerObject !== source.id) return false;
+      const inside = (at, size, page) => { const moved = at + stickerStep; return moved + Math.min(0, page - moved - size) + Math.max(0, -moved); };
+      const prior = add({ kind: 'image', src: image.src, name: 'Sticker', width: source.width, height: source.height,
+        x: inside(source.x, source.width, sceneWidth), y: inside(source.y, source.height, sceneHeight) });
+      shown?.();
+      changed(prior);
+      return true;
+    },
     selectSticker(id) {
       navigationRevision++;
       selected = objects.some(object => object.id === id) ? id : null;
@@ -723,7 +938,7 @@ export function createScene(root, surface, onChange) {
         kind: asset.mediaType === 'video' || /\.(mp4|webm|mov)$/i.test(asset.src) ? 'video' : 'image',
         src: asset.src, thumbnail: asset.thumbnail, animation: asset.animation, rightSrc: asset.rightSrc, name: asset.name,
         ...asset.rightAnimation && { rightAnimation: asset.rightAnimation },
-        x: full ? 0 : point.x - width / 2, y: full ? 0 : point.y - height / 2, width, height,
+        ...asset.box ?? { x: full ? 0 : point.x - width / 2, y: full ? 0 : point.y - height / 2, width, height },
       });
       changed(prior);
       // A new animation or movie shows itself once.
@@ -768,29 +983,33 @@ export function createScene(root, surface, onChange) {
       const { object, style } = styleIntents.get(token);
       if (object?.kind === 'text') {
         const prior = snapshot(), range = textClipboard.target();
-        Object.assign(object, style);
-        const editor = editorFor(object.id);
-        Object.assign(editor.style, { fontFamily: object.font, fontSize: `${object.size}px`,
-          fontWeight: object.bold ? 'bold' : 'normal', fontStyle: object.italic ? 'italic' : 'normal',
-          textDecoration: object.underline ? 'underline' : 'none', textAlign: object.align || 'left', color: object.color });
-        fitText(object, editor);
+        styleText(object, style);
         styleRequest++;
-        changed(prior, range ? { before: range, after: range } : undefined);
+        if (JSON.stringify(prior) !== JSON.stringify(objects)) {
+          refillText(object);
+          fitText(object);
+          if (!isFresh(object)) changed(prior, range ? { before: range, after: range } : undefined);
+        }
         notify();
       } else styleRequest++;
       return true;
     },
+    // Every style a change would leave in the chosen box, for its fonts.
+    textStylesWith: change => current()?.kind === 'text' ? textStylesOf(current()).map(style => ({ ...style, ...change })) : [],
     setTextStyle(style) {
       flushText();
       const object = current();
       if (object?.kind !== 'text') return;
       const prior = snapshot();
       navigationRevision++;
-      Object.assign(object, style);
-      render();
-      fitText(object);
-      showFrame();
-      changed(prior);
+      styleText(object, style);
+      if (JSON.stringify(prior) !== JSON.stringify(objects)) {
+        if (editorFor(object.id)?.isContentEditable) refillText(object); else render();
+        fitText(object);
+        showFrame();
+        if (!isFresh(object)) changed(prior);
+      }
+      notify();
     },
     edit(command) {
       flushText();
@@ -803,7 +1022,8 @@ export function createScene(root, surface, onChange) {
         add(copy);
       } else if (object) {
         const index = objects.indexOf(object);
-        if (command === 'copy' || command === 'cut') clipboard = structuredClone(object);
+        // A cut movie is only removed; the Clipboard keeps what it had.
+        if (command === 'copy' || command === 'cut' && object.kind !== 'video') clipboard = structuredClone(object);
         if (command === 'delete' || command === 'cut') {
           objects.splice(index, 1);
           selected = null;
@@ -828,6 +1048,7 @@ export function createScene(root, surface, onChange) {
     },
     chooseMode(next) {
       if (mode !== next) {
+        dropFresh();
         flushText();
         mode = next; navigationRevision++;
         render();
@@ -1021,6 +1242,11 @@ export function createScene(root, surface, onChange) {
         const object = { ...saved, x: parseFloat(node.style.left), y: parseFloat(node.style.top) };
         if (object.kind === 'text') {
           context.save();
+          if (object.runs) {
+            drawRuns(context, object);
+            context.restore();
+            continue;
+          }
           context.fillStyle = object.color;
           applyCanvasFont(context, `${object.italic ? 'italic' : 'normal'} ${object.bold ? 'bold' : 'normal'} ${object.size}px ${object.font}`, object);
           context.textBaseline = 'top';
@@ -1052,11 +1278,10 @@ export function createScene(root, surface, onChange) {
         const opening = frameOpening(object);
         const box = opening ?? { x: 0, y: 0, width: object.width, height: object.height };
         if (width && height && (!(media instanceof HTMLVideoElement) || media.readyState >= 2)) {
-          // Pictures stretch with their box; movies keep their shape in it.
-          const scale = (opening ? Math.max : Math.min)(box.width / width, box.height / height);
-          const stretch = object.kind === 'image' && !opening;
-          const w = stretch ? box.width : width * scale;
-          const h = stretch ? box.height : height * scale;
+          // Pictures and movies stretch with their box; one in a video frame fills its opening.
+          const scale = Math.max(box.width / width, box.height / height);
+          const w = opening ? width * scale : box.width;
+          const h = opening ? height * scale : box.height;
           const x = object.x + box.x;
           const y = object.y + box.y;
           context.save();
@@ -1084,8 +1309,7 @@ export function createScene(root, surface, onChange) {
       return { target: object?.id ?? null, cut: Boolean(object), copy: Boolean(object),
         paste: Boolean(clipboard), front: Boolean(object), back: Boolean(object),
         forward: Boolean(object), backward: Boolean(object),
-        textStyle: object?.kind === 'text' ? Object.fromEntries(
-          ['font', 'size', 'bold', 'italic', 'underline', 'align', 'voice'].map(key => [key, key === 'voice' ? object[key] || '' : object[key]])) : null };
+        textStyle: object?.kind === 'text' ? (({ color, ...letters }) => ({ ...letters, align: object.align, voice: object.voice || '' }))(shownTextStyle(object)) : null };
     },
     destroy() {
       disposed = true; documentEpoch++; textClipboard.clear();
@@ -1095,24 +1319,27 @@ export function createScene(root, surface, onChange) {
     },
     snapshot,
     restore(state, { textTarget = null, textSelection = null, history = false } = {}) {
-      before = null; beforeRange = null; typingOwner = null;
+      before = null; beforeRange = null; typingOwner = null; nextStyle = null;
       if (!history) { documentEpoch++; textClipboard.clear(); }
       readRevision++;
       objects = structuredClone(state); navigationRevision++;
       styleRequest++;
       const generation = ++fontRestore;
-      const faces = new Set(objects.filter(object => object.kind === 'text').map(resolveBundledFace).filter(Boolean));
+      const faces = new Set(objects.filter(object => object.kind === 'text').flatMap(textStylesOf).map(style => resolveBundledFace(style)).filter(Boolean));
       for (const face of faces) ensureFace(face).catch(error => {
         // A restored face can be replaced without restoring the whole document.
         // Check each failed face against live references; retiring one must not
         // silence a different face, or another object still using the same face.
         if (!disposed && generation === fontRestore && objects.some(object => object.kind === 'text'
-          && resolveBundledFace(object)?.key === face.key)) {
+          && textStylesOf(object).some(style => resolveBundledFace(style)?.key === face.key))) {
           root.dispatchEvent(new CustomEvent('fontfailure', { detail: error.message }));
         }
       });
       previews.clear();
-      selected = objects.find(object => object.id === (textSelection?.objectId ?? textTarget) && object.kind === 'text')?.id ?? null;
+      const kept = selected;
+      selected = objects.find(object => object.id === (textSelection?.objectId ?? textTarget) && object.kind === 'text')?.id
+        // What was being moved or resized is still in hand after Undo.
+        ?? (history && mode === 'grab' && objects.some(object => object.id === kept) ? kept : null);
       render();
       selectionAt(selected, textSelection);
       before = null; beforeRange = null; typingOwner = null;

@@ -2,6 +2,17 @@
 
 The current public build identifies its version, source revision and build time at [version.json](https://kidpix.zsrobinson.com/version.json). About also displays the version. Release validation includes the built-app browser suite and a repeat against the public site.
 
+## 0.34.0
+
+- Add Small Kids Mode: the ten crayons, the letter stamps with their recorded names, the clipboard buttons and the shorter menus. Print, Undo and the Slide Show close as they did.
+- Let one text box mix fonts, sizes, colors and styles. Formatting applies to the chosen letters or to the next ones typed, through copy, paste, Undo, saving and export.
+- Add Check Spelling, with suggestions that allow for spelling by sound. Learned words stay in the browser.
+- Ask how to print: a full page, or a poster of 2 x 2 or 3 x 3 sheets, fitted or at its own size, and reversed for transfers.
+- Export through the original's dialog: PNG, JPEG, BMP, TIFF, PDF, or a movie. Pictures and whole Slide Shows film with their animations, transitions and sounds, in 3D if asked, or at a smaller size. Text read aloud is not in the movie, because browsers do not share their voices. Where a browser cannot record, the movie choice is left out.
+- Ask how an imported picture should fill the page, make stickers from movies, animations and text, and choose a picture's name in Save Picture As.
+- Show the Stop button while a picture plays and the Help cursor under Extended Help, and light Undo while typing. Slide Show exports in 3D and waits for its stickers.
+- Full suites: 424 Node, 1029 development, 887 built and 748 WebKit cases pass, with the existing skips. Four other cases failed once. Two led to fixes, for a movie that could open on its background color and for Enter in Check Spelling on a tablet; the other two were interrupted page loads. All four then passed repeated runs.
+
 ## 0.33.0
 
 - Rebuild the Wacky Paint brushes, the Mega Mixer, the Mixer Wand, Sound Art and Hands-free from the original program, with its paint sounds. The Big Eraser's page effects move as they did.

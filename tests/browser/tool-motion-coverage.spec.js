@@ -4,6 +4,7 @@ import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { PNG } from 'pngjs';
 import { gunzipSync } from 'node:zlib';
+import { setTitle } from './title.js';
 
 // Independent installer oracles, decoded from Tp.MHK by source-audit.py.
 // No application controller/renderer is imported. See docs/audits/tool-motion-coverage.md.
@@ -569,8 +570,7 @@ test('motion layer preserves editable text selection and protected chrome withou
   await install(page);
   await openTray(page, 'draw');
   const title = page.getByRole('textbox', { name: 'Picture title', exact: true });
-  await title.fill('Motion draft'); await title.press('Home'); await title.press('Shift+End');
-  expect(await title.evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd))).toBe('Motion draft');
+  await setTitle(page, 'Motion draft');
   await action(page, 'tray:text').click();
   const bounds = await page.locator('#paper-canvas').boundingBox();
   await page.mouse.click(bounds.x + 130, bounds.y + 120);

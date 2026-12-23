@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 import { readFile } from 'node:fs/promises';
 import { scenarios } from './scenarios.js';
+import { setTitle } from './title.js';
 
 test.beforeEach(async ({ page }) => {
   const errors = [];
@@ -175,7 +177,7 @@ test('draw, undo, redo, save, reopen and PNG export', async ({ page }, testInfo)
   await page.getByRole('button', { name: 'Stickers', exact: true }).click();
   await page.locator('#library-tray [data-asset]').first().dblclick();
   await expect(page.locator('#objects .scene-object')).toHaveCount(1);
-  await page.getByRole('textbox', { name: 'Picture title', exact: true }).fill('Parity roundtrip');
+  await setTitle(page, 'Parity roundtrip');
   await page.getByRole('button', { name: 'Save Picture', exact: true }).click();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('dialog').getByRole('button', { name: 'Save to a File', exact: true }).click();
@@ -195,7 +197,8 @@ test('draw, undo, redo, save, reopen and PNG export', async ({ page }, testInfo)
   expect(await placedObject(page)).toEqual(objectBefore);
   await page.getByRole('button', { name: 'Save Picture', exact: true }).click();
   const pngPromise = page.waitForEvent('download');
-  await page.getByRole('dialog').getByRole('button', { name: 'Export PNG', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Export…', exact: true }).click();
+  await confirmExport(page);
   const png = await pngPromise;
   const pngPath = testInfo.outputPath(png.suggestedFilename());
   await png.saveAs(pngPath);

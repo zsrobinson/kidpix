@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { confirmExport } from './export.js';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {PNG} from 'pngjs';
@@ -73,16 +74,17 @@ for(const reason of ['Escape','blur','pagehide','hidden','pointercancel','disabl
  await page.evaluate(()=>{document.querySelector('[data-action="stereo"]').disabled=false;document.querySelector('dialog').close();Object.defineProperty(document,'hidden',{configurable:true,value:false});});
  await b.evaluate(b=>b.click());expect(await page.evaluate(()=>activations)).toEqual(['stereo']);
 });
-for(const choice of ['Cancel','Save to a File','Export PNG'])test(`Save dialog ${choice} preserves canonical immediate action`,async({page})=>{
+for(const choice of ['Cancel','Save to a File','Export…'])test(`Save dialog ${choice} preserves canonical immediate action`,async({page})=>{
  await button(page,'save').click();await expect(page.locator('dialog')).toBeVisible();
  expect(await page.evaluate(()=>activations)).toEqual(['save']);
  if(choice==='Cancel'){await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();await expect(page.locator('dialog')).not.toBeVisible();}
- else{const download=page.waitForEvent('download');await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();expect((await download).suggestedFilename()).toMatch(choice==='Save to a File'?/\.kidpix-web$/:/\.png$/);}
+ else{const download=page.waitForEvent('download');await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();if(choice==='Export…')await confirmExport(page);expect((await download).suggestedFilename()).toMatch(choice==='Save to a File'?/\.kidpix-web$/:/\.png$/);}
  await expect(actor(page,'save')).toHaveAttribute('data-state','0');
 });
-test('Export rejects missing right background without opening Save or downloading PNG',async({page})=>{
- let downloads=0;page.on('download',()=>downloads++);await button(page,'export').click();
- await expect(page.locator('#status')).toContainText('Choose a 3D background');expect(downloads).toBe(0);await expect(page.locator('dialog')).not.toBeVisible();
+test('Export makes a 3D picture on any background without opening Save',async({page})=>{
+ const saved=page.waitForEvent('download');await button(page,'export').click();
+ await expect(page.getByLabel(/Include 3D/)).toBeChecked();await confirmExport(page);
+ expect((await saved).suggestedFilename()).toMatch(/^KidPix1[ _]3D\.png$/);await expect(page.locator('dialog[open]')).toHaveCount(0);
  await expect(actor(page,'export')).toHaveAttribute('data-state','0');
 });
 for(const failure of ['throw','reject'])test(`stereo ${failure} preserves failure status and cannot reclaim a newer contact`,async({page})=>{
@@ -95,7 +97,7 @@ for(const failure of ['throw','reject'])test(`stereo ${failure} preserves failur
   const decode=HTMLImageElement.prototype.decode;
   HTMLImageElement.prototype.decode=function(){if(this.src.endsWith('/test-right.png')){if(failure==='throw')throw new Error('decode failure');return new Promise((resolve,reject)=>{window.failOld=()=>reject(new Error('async failure'));});}return decode.call(this);};
  },failure);
- const b=button(page,'export');await b.click();await expect(actor(page,'export')).toHaveAttribute('data-state','0');
+ const b=button(page,'export');await b.click();await confirmExport(page);await expect(actor(page,'export')).toHaveAttribute('data-state','0');
  if(failure==='reject'){
   await page.waitForFunction(()=>typeof failOld==='function');await page.mouse.move(500,400);await b.hover();await page.mouse.down();await expect(actor(page,'export')).toHaveAttribute('data-state','1');
   await page.evaluate(()=>failOld());await expect(page.locator('#status')).toContainText('Could not export');
@@ -110,7 +112,7 @@ test('stereo download remains independent while Save modal owns the page',async(
  await page.locator('#picture-file').setInputFiles({name:'success.kidpix-web',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))});
  await expect(page.getByRole('textbox',{name:'Picture title',exact:true})).toHaveValue('Stereo success');
  await page.evaluate(()=>{const decode=HTMLImageElement.prototype.decode;HTMLImageElement.prototype.decode=function(){if(this.src.endsWith('/test-right.png'))return new Promise((resolve,reject)=>{window.finishStereo=()=>decode.call(this).then(resolve,reject);});return decode.call(this);};});
- await button(page,'export').click();await page.waitForFunction(()=>typeof finishStereo==='function');await expect(actor(page,'export')).toHaveAttribute('data-state','0');
+ await button(page,'export').click();await confirmExport(page);await page.waitForFunction(()=>typeof finishStereo==='function');await expect(actor(page,'export')).toHaveAttribute('data-state','0');
  await button(page,'save').click();await expect(page.locator('dialog')).toBeVisible();const download=page.waitForEvent('download');await page.evaluate(()=>finishStereo());
  expect((await download).suggestedFilename()).toMatch(/^Stereo[ _]success[ _]3D\.png$/);await expect(page.locator('dialog')).toBeVisible();
  await expect(actor(page,'export')).toHaveAttribute('data-state','0');await expect(actor(page,'export')).toHaveAttribute('data-finished','true');

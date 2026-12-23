@@ -83,6 +83,8 @@ function openShell({ rect, label, build }) {
       event.stopPropagation();
     });
     document.body.append(dialog);
+    // Lets go of any button still held down behind the dialog.
+    document.dispatchEvent(new Event('dialogopening'));
     dialog.showModal();
     (dialog.querySelector('[autofocus]') ?? stage.querySelector('[data-command="1396"]') ?? dialog).focus?.({ preventScroll: true });
     dialog.querySelector('input[autofocus]')?.select();
@@ -407,7 +409,144 @@ export function openPanel({ heading, message, content, actions, width = 496, hei
       ui.onReady?.();
       panel.append(row);
       ui.stage.append(panel);
-      return () => buttons.at(-1)?.click();
+      return ui.enter ?? (() => buttons.at(-1)?.click());
+    },
+  });
+}
+
+// How a picture goes onto paper: one sheet, or a poster of four or nine.
+export function askPrint() {
+  return openPanel({
+    heading: 'Print', width: 500, height: 330,
+    content(ui) {
+      const form = make('div', 'print-form');
+      const radio = (name, value, label, checked) => `<label><input type="radio" name="${name}" value="${value}"${checked ? ' checked' : ''}><span>${label}</span></label>`;
+      form.innerHTML = `<fieldset><legend>Print Mode</legend>${radio('mode', 'page', 'Full Page', true)}${radio('mode', 'poster', 'Poster')}
+          <div class="print-sizes">${radio('across', '2', '2 x 2 Pages', true)}${radio('across', '3', '3 x 3 Pages')}</div></fieldset>
+        <fieldset><legend>Options</legend><label><input type="checkbox" name="fit" checked><span>Fit to page</span></label>
+          <label><input type="checkbox" name="reverse"><span>Reverse print</span></label></fieldset>`;
+      const sync = () => { for (const input of form.querySelectorAll('[name="across"]')) input.disabled = form.querySelector('[name="mode"]:checked').value !== 'poster'; };
+      form.addEventListener('change', sync);
+      sync();
+      return form;
+    },
+    actions: [['Cancel', null, { cancel: true }], ['Print', () => {
+      const value = name => document.querySelector(`.print-form [name="${name}"]:checked`)?.value;
+      return { across: value('mode') === 'poster' ? Number(value('across')) : 1, fit: Boolean(value('fit')), reverse: Boolean(value('reverse')) };
+    }, { focus: true }]],
+  });
+}
+
+// The original's Export dialog: a name, a format, and the two boxes under it.
+// Typing is optional here, so a tablet's keyboard waits for a tap on the field.
+export const typesFirst = () => !matchMedia('(pointer: coarse)').matches;
+function rest(dialog) { dialog.tabIndex = -1; dialog.setAttribute('autofocus', ''); }
+
+export function askExport({ name, formats, format, stereo = false, small = false, movie = 'movie' }) {
+  return openPanel({
+    heading: 'Export', width: 560, height: 372,
+    content(ui) {
+      const form = make('div', 'export-form');
+      form.innerHTML = `<label class="export-line"><span>Save as:</span><input type="text" name="name" maxlength="80" spellcheck="false" autocomplete="off"></label>
+        <label class="export-line"><span>Format:</span><select name="format">${formats.map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
+        <label class="export-box"><input type="checkbox" name="stereo"><span><b>Include 3D stereographic effects</b>Creates 3D pictures and movies for viewing with Kid Pix 3D glasses.</span></label>
+        <label class="export-box"><input type="checkbox" name="small"><span><b>Reduce the movie size</b>Creates a smaller movie for sharing online or by email.</span></label>`;
+      const field = key => form.querySelector(`[name="${key}"]`);
+      field('name').value = name;
+      field('format').value = format;
+      field('stereo').checked = stereo;
+      field('small').checked = small;
+      const sync = () => { field('small').disabled = field('format').value !== movie; };
+      field('format').addEventListener('change', sync);
+      sync();
+      if (typesFirst()) field('name').setAttribute('autofocus', ''); else rest(ui.dialog);
+      ui.answer = () => ({ name: field('name').value.trim() || name, format: field('format').value, stereo: field('stereo').checked, small: !field('small').disabled && field('small').checked });
+      ui.enter = () => ui.close(ui.answer());
+      ui.dialog.exportAnswer = ui.answer;
+      return form;
+    },
+    actions: [['Cancel', null, { cancel: true }], ['Export', () => document.querySelector('dialog:has(.export-form)').exportAnswer()]],
+  });
+}
+
+// Shows how far a movie has come until `work` is over. Cancel ends it early.
+export async function showProgress(heading, message, work) {
+  const stop = new AbortController();
+  let close = null, bar = null;
+  const panel = openPanel({
+    heading, message, width: 480, height: 268,
+    content(ui) {
+      bar = make('progress', 'export-progress');
+      bar.max = 1; bar.value = 0;
+      bar.setAttribute('aria-label', heading);
+      close = ui.close;
+      return bar;
+    },
+    actions: [['Cancel', 'cancel', { cancel: true }]],
+  }).then(answer => { if (answer !== 'done') stop.abort(); });
+  try { return await work({ signal: stop.signal, onProgress: value => { bar.value = value; } }); }
+  finally { close('done'); await panel; }
+}
+
+// Goes through the unknown words one at a time. `next` gives the word and its
+// suggestions, or nothing when the check is over.
+export function openSpelling({ next, change, learn }) {
+  return openPanel({
+    heading: 'Check Spelling', width: 580, height: 400, actions: [],
+    content(ui) {
+      const form = make('div', 'spelling-form'), fields = make('div', 'spelling-fields'), side = make('div', 'spelling-side');
+      const unknown = make('output', 'spelling-word'), field = make('input'), list = make('div', 'spelling-list');
+      field.type = 'text'; field.spellcheck = false; field.autocomplete = 'off'; field.setAttribute('autocapitalize', 'off'); field.setAttribute('autocorrect', 'off');
+      // A plain list: Safari on iPad shows a list box as one collapsed row.
+      list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Suggestions:'); list.tabIndex = 0;
+      const pick = option => {
+        for (const item of list.children) item.setAttribute('aria-selected', String(item === option));
+        option.scrollIntoView({ block: 'nearest' });
+        field.value = option.textContent;
+      };
+      for (const [text, control] of [['Unknown word:', unknown], ['Change to:', field], ['Suggestions:', list]]) {
+        const label = make(control === list ? 'div' : 'label');
+        label.append(make('span', '', text), control);
+        fields.append(label);
+      }
+      const show = () => {
+        const found = next();
+        if (!found) { ui.close('completed'); return; }
+        unknown.textContent = found.word;
+        list.replaceChildren(...found.suggestions.map((word, index) => {
+          const option = make('div', '', word);
+          option.setAttribute('role', 'option');
+          option.setAttribute('aria-selected', String(index === 0));
+          return option;
+        }));
+        list.scrollTop = 0;
+        field.value = found.suggestions[0] ?? found.word;
+        ui.dialog.classList.toggle('below', found.above);
+        // Enter changes the word again, whichever button was pressed last.
+        if (typesFirst()) field.select(); else { rest(ui.dialog); ui.dialog.focus(); }
+      };
+      const apply = () => { change(field.value.trim()); show(); };
+      const optionAt = event => event.target.closest('[role="option"]');
+      list.addEventListener('click', event => { const option = optionAt(event); if (option) pick(option); });
+      list.addEventListener('dblclick', event => { if (optionAt(event)) apply(); });
+      list.addEventListener('keydown', event => {
+        const step = { ArrowDown: 1, ArrowUp: -1 }[event.key], at = [...list.children].findIndex(item => item.getAttribute('aria-selected') === 'true');
+        if (!step) return;
+        event.preventDefault();
+        if (list.children[at + step]) pick(list.children[at + step]);
+      });
+      for (const [text, run] of [['Change', apply], ['Skip', show], ['Learn', () => { learn(); show(); }], ['Done', () => ui.close(null)]]) {
+        const button = framePill(make('button', `pack-pill${text === 'Done' ? ' cancel' : ''}`, text));
+        button.type = 'button';
+        button.addEventListener('click', run);
+        side.append(button);
+      }
+      if (typesFirst()) field.setAttribute('autofocus', '');
+      ui.dialog.classList.add('spelling');
+      ui.enter = apply;
+      form.append(fields, side);
+      show();
+      return form;
     },
   });
 }

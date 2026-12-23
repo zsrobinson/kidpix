@@ -100,7 +100,7 @@ export function createScene(root, surface, onChange) {
   const previews = new Map();
   let api = null;
   let readRevision = 0, readIdentity;
-  let spelling = true;
+  let spelling = true, silent = false;
   let live = null;
   // A style chosen with only a caret waits for the next letters typed there.
   let nextStyle = null;
@@ -513,7 +513,7 @@ export function createScene(root, surface, onChange) {
       if (type !== 'video') return;
       const { media } = view;
       media.loop = playing || !previews.get(object.id)?.once;
-      media.muted = false;
+      media.muted = silent;
       if (moving) {
         if (suspended) suspendedVideos.add(media);
         if (!view.moving) media.play().catch(() => {});
@@ -776,7 +776,47 @@ export function createScene(root, surface, onChange) {
       await Promise.all([...root.children].map(async node => {
         const view = views.get(node);
         if (view?.wants) { await view.loading; await view.painting; }
+        // A movie has nothing to draw until its first frame is here.
+        const media = view?.type === 'video' && view.media;
+        if (media && media.readyState < 2 && !media.error) await new Promise(resolve => {
+          const done = () => { clearTimeout(limit); resolve(); }, limit = setTimeout(done, 5000);
+          for (const type of ['loadeddata', 'error']) media.addEventListener(type, done, { once: true });
+        });
       }));
+    },
+    set silent(value) { silent = value; },
+    // Seconds until everything in the picture has moved once.
+    async playingTime() {
+      const times = await Promise.all(objects.map(async object => {
+        const path = object.path?.length ? (object.pathDuration || 3300) / 1000 : 0;
+        if (object.kind === 'video') return Math.max(path, await new Promise(resolve => {
+          const probe = document.createElement('video');
+          const done = () => { clearTimeout(limit); resolve(Number.isFinite(probe.duration) ? probe.duration : 0); probe.removeAttribute('src'); }, limit = setTimeout(done, 5000);
+          probe.preload = 'metadata'; probe.muted = true;
+          for (const type of ['loadedmetadata', 'error']) probe.addEventListener(type, done, { once: true });
+          probe.src = object.src;
+        }));
+        const film = object.animation && await loadFilm(object.animation).catch(() => null);
+        return Math.max(path, (film?.duration ?? 0) / 1000);
+      }));
+      return Math.max(0, ...times);
+    },
+    // The right eye's pictures while playing: animations have a second film.
+    async rightEye() {
+      const fixed = await api.rightEyeImages(), films = new Map();
+      for (const object of objects) if (object.rightAnimation) await loadFilm(object.rightAnimation).then(film => films.set(object.id, { film, canvas: film.canvas(), index: -1 }), () => {});
+      return { now() {
+        const pictures = new Map(fixed);
+        for (const node of root.children) {
+          const right = films.get(node.dataset.object), view = views.get(node);
+          if (!right || view?.type !== 'film') continue;
+          const index = Math.min(view.index ?? 0, right.film.frames.length - 1);
+          if (right.index < 0 || index !== right.index && !right.painting)
+            right.painting = right.film.paint(right.canvas, index).then(() => { right.index = index; }, () => {}).finally(() => { right.painting = null; });
+          if (right.index >= 0) pictures.set(node.dataset.object, right.canvas);
+        }
+        return pictures;
+      } };
     },
     textClipboard, flushText, stepSelection,
     get navigation() {

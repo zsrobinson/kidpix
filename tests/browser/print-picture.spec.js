@@ -4,16 +4,20 @@ const dialog = page => page.locator('dialog[open]');
 async function start(page) {
   await page.addInitScript(() => {
     window.printed = [];
-    window.print = () => window.printed.push([...document.querySelectorAll('#print-slides .print-page')].map(sheet => {
-      const image = sheet.querySelector('img'), canvas = document.createElement('canvas');
-      canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-      const context = canvas.getContext('2d');
-      context.drawImage(image, 0, 0);
-      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-      let ink = 0;
-      for (let i = 0; i < data.length; i += 4) if (data[i] < 128) ink++;
-      return { own: sheet.classList.contains('own-size'), ink: ink > 50 };
-    }));
+    window.print = () => {
+      // A tablet keeps its sheets until it hears that printing is over.
+      setTimeout(() => window.dispatchEvent(new Event('afterprint')));
+      window.printed.push([...document.querySelectorAll('#print-slides .print-page')].map(sheet => {
+        const image = sheet.querySelector('img'), canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+        let ink = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] < 128) ink++;
+        return { own: sheet.classList.contains('own-size'), ink: ink > 50 };
+      }));
+    };
   });
   await page.goto('/');
   await expect(page.locator('#tray-buttons button').first()).toBeAttached();

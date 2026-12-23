@@ -23,8 +23,10 @@ import { createAutosave, openDocuments } from './autosave.js';
 import { createPronunciations } from './pronunciations.js';
 import { loadSpeller, wordsIn } from './spelling.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
-import { askDocument, askFlatten, askFrame, askLetters, askName, askPrint, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel, openSpelling } from './native-dialogs.js';
+import { askDocument, askExport, askFlatten, askFrame, askLetters, askName, askPrint, askPronunciation, askSoundName, createHeading, framePanel, framePill, openPanel, openSpelling, showProgress } from './native-dialogs.js';
 import { printPicture } from './print-slides.js';
+import { encodePicture, pictureFormats } from './picture-files.js';
+import { makeMovie, movieType } from './movie-maker.js';
 import { createMyMedia } from './my-media.js';
 import { askImport, placedGraphic, placedPage } from './import-picture.js';
 import { createSoundRecorder } from './sound-recorder.js';
@@ -159,7 +161,7 @@ app.innerHTML = `
             ['new', 'New', 'paint'], ['open', 'Open…', 'paint'], ['slide-new', 'New', 'slides'], ['slide-find', 'Open…', 'slides'],
             ['recent', 'Open Recent', 'paint'], ['ideas', 'Idea Machine…', 'paint'], ['-'],
             ['save', 'Save', 'paint'], ['save-as', 'Save As…', 'paint'], ['save-template', 'Save As Template…', 'paint'], ['slide-save', 'Save', 'slides'], ['slide-save-as', 'Save As…', 'slides'],
-            ['-', 'paint'], ['export', 'Export…', 'paint'], ['stereo', 'Export to 3D…', 'paint'], ['slide-file', 'Save to a File…', 'slides'], ['-'],
+            ['-', 'paint'], ['export', 'Export…', 'paint'], ['stereo', 'Export to 3D…', 'paint'], ['slide-file', 'Save to a File…', 'slides'], ['slide-movie', 'Export…', 'slides'], ['slide-export', 'Export to 3D…', 'slides'], ['-'],
             ['print', 'Print…', 'paint'], ['slide-print', 'Print…', 'slides'],
           ])}
           ${menu('Edit', [
@@ -367,6 +369,8 @@ function showDialog(heading, message, actions, { name } = {}) {
     if (field && label === 'Save Picture') control.dataset.main = '';
     framePill(control);
     control.addEventListener('click', () => {
+      // Safari can leave the keyboard in a field that has gone, away from Undo.
+      field?.blur();
       dialog.close();
       run?.(field?.value.trim());
     });
@@ -1790,11 +1794,11 @@ function download(name, content) {
 
 // iPad and phones have no useful download folder for a picture; their share
 // sheet offers Save Image. Anything else, or a refusal, downloads the file.
-async function savePng(name, source) {
-  const blob = await new Promise(resolve => source.toBlob(resolve, 'image/png'));
-  const filename = name.replace(/[\\/:*?"<>|]/g, '_');
+const fileName = name => name.replace(/[\\/:*?"<>|]/g, '_');
+async function saveFile(name, blob) {
+  const filename = fileName(name);
   if (matchMedia('(pointer: coarse)').matches && navigator.canShare) {
-    const files = [new File([blob], filename, { type: 'image/png' })];
+    const files = [new File([blob], filename, { type: blob.type })];
     if (navigator.canShare({ files })) {
       try { await navigator.share({ files }); return; }
       catch (error) { if (error?.name === 'AbortError') return; }
@@ -1833,34 +1837,32 @@ async function restoreProject(data) {
   } finally { loadingProject = false; }
 }
 
-async function exportStereo() {
-  try {
-    const valid = await prepareRaster();
-    const left = createComposite();
-    const stateImage = paint.save();
-    const right = document.createElement('canvas');
-    right.width = canvas.width;
-    right.height = canvas.height;
-    const context = right.getContext('2d');
-    // Stickers and animations have depth of their own on any background.
-    if (state.backdrop?.rightSrc) {
-      const background = new Image();
-      const ink = new Image();
-      background.src = state.backdrop.rightSrc;
-      ink.src = stateImage.art;
-      await Promise.all([background.decode(), ink.decode()]);
-      context.drawImage(background, 0, 0, right.width, right.height);
-      context.drawImage(ink, 0, 0, right.width, right.height);
-    } else paint.renderTo(context, { includeForeground: false });
-    const rightImages = await scene.rightEyeImages();
-    if (!valid()) return;
-    scene.draw(context, rightImages);
-    if (state.backdrop?.layers?.length) await drawLayers(context, state.backdrop.layers, true);
-    else paint.renderForegroundTo(context);
-    if (!valid()) return;
-    joinEyes(left, right);
-    await savePng(`${title.value || 'Kid Pix'} 3D.png`, left);
-  } catch { showStatus('Could not export the 3D picture.'); }
+async function stereoComposite() {
+  const valid = await prepareRaster();
+  const left = createComposite();
+  const stateImage = paint.save();
+  const right = document.createElement('canvas');
+  right.width = canvas.width;
+  right.height = canvas.height;
+  const context = right.getContext('2d');
+  // Stickers and animations have depth of their own on any background.
+  if (state.backdrop?.rightSrc) {
+    const background = new Image();
+    const ink = new Image();
+    background.src = state.backdrop.rightSrc;
+    ink.src = stateImage.art;
+    await Promise.all([background.decode(), ink.decode()]);
+    context.drawImage(background, 0, 0, right.width, right.height);
+    context.drawImage(ink, 0, 0, right.width, right.height);
+  } else paint.renderTo(context, { includeForeground: false });
+  const rightImages = await scene.rightEyeImages();
+  if (!valid()) return null;
+  scene.draw(context, rightImages);
+  if (state.backdrop?.layers?.length) await drawLayers(context, state.backdrop.layers, true);
+  else paint.renderForegroundTo(context);
+  if (!valid()) return null;
+  joinEyes(left, right);
+  return left;
 }
 // Red for the left eye, green and blue for the right.
 function joinEyes(left, right) {
@@ -1873,14 +1875,51 @@ function joinEyes(left, right) {
   }
   context.putImageData(pixels, 0, 0);
 }
-async function exportSlide() {
-  const picture = slideRoom.model.slot()?.picture;
-  if (!picture) { showStatus('Choose a slide with a picture to export it in 3D.'); return; }
+// Export writes a picture in the chosen format, or films it with everything
+// in it moving. The 3D button opens the same dialog with its box checked.
+const exporting = { picture: 'png', show: 'movie', small: false };
+const movieFormat = () => movieType() ? [['movie', 'Movie']] : [];
+const extension = blob => blob.type === 'video/mp4' ? 'mp4' : 'webm';
+async function exportPicture(stereo) {
+  if (state.playing) playPicture(false);
+  const answer = await askExport({ name: `${title.value || 'Kid Pix'}${stereo ? ' 3D' : ''}`, formats: [...pictureFormats, ...movieFormat()],
+    format: exporting.picture, stereo, small: exporting.small });
+  if (!answer) return;
+  exporting.picture = answer.format;
+  if (answer.format === 'movie') { await exportMovie(answer, { reels: [{ picture: project(), sounds: preferences.values.addedSounds }] }); return; }
+  const save = async canvas => { if (canvas) await saveFile(`${answer.name}.${answer.format}`, await encodePicture(canvas, answer.format)); };
+  if (answer.stereo) await stereoComposite().then(save).catch(() => showStatus('Could not export the 3D picture.'));
+  else await rasterCommand(() => save(createComposite()).catch(() => showStatus('Could not export the picture.')));
+}
+async function exportShow(stereo) {
+  const { model } = slideRoom, picture = model.slot()?.picture;
+  if (!model.count) { showStatus('Add a picture with the Flipbook button first.'); return; }
+  const formats = [...movieFormat(), ...picture ? pictureFormats.map(([id, label]) => [id, `${label} of This Slide`]) : []];
+  if (!formats.length) { showStatus('Choose a slide with a picture to export it.'); return; }
+  const format = formats.some(([id]) => id === exporting.show) ? exporting.show : formats[0][0];
+  const answer = await askExport({ name: `${model.show.title || 'Slide Show'}${stereo ? ' 3D' : ''}`, formats, format, stereo, small: exporting.small });
+  if (!answer) return;
+  exporting.show = answer.format;
+  if (answer.format === 'movie') { await exportMovie(answer, slideRoom.reels()); return; }
   try {
-    const [left, right] = await Promise.all([slideRoom.drawPicture(picture), slideRoom.drawPicture(picture, { rightEye: true })]);
-    joinEyes(left, right);
-    await savePng(`${picture.title || 'Slide'} 3D.png`, left);
-  } catch { showStatus('Could not export the 3D picture.'); }
+    const left = await slideRoom.drawPicture(picture);
+    if (answer.stereo) joinEyes(left, await slideRoom.drawPicture(picture, { rightEye: true }));
+    await saveFile(`${answer.name}.${answer.format}`, await encodePicture(left, answer.format));
+  } catch { showStatus(answer.stereo ? 'Could not export the 3D picture.' : 'Could not export the picture.'); }
+}
+async function exportMovie({ name, stereo, small }, film) {
+  exporting.small = small;
+  soundPreview?.pause();
+  let blob;
+  try {
+    blob = await showProgress('Exporting', 'Your movie takes as long to make as it does to watch.', control => makeMovie({ ...film, ...control, stereo, small, createScene, drawLayers,
+      prepare: picture => ensureTextFonts(picture.objects ?? []),
+      load: async src => { const response = await fetch(src); if (!response.ok) throw new Error('Sound unavailable'); return response.arrayBuffer(); } }));
+  } catch (error) { if (error?.name !== 'AbortError') showStatus('Could not make the movie.'); return; }
+  const file = `${name}.${extension(blob)}`;
+  // A share sheet only opens from a tap, and the last one was a movie ago.
+  if (!matchMedia('(pointer: coarse)').matches) saveFile(file, blob);
+  else showDialog('Export', 'Your movie is ready.', [['Cancel'], ['Save Movie', () => saveFile(file, blob)]]);
 }
 
 function toStudio(event) {
@@ -2107,7 +2146,7 @@ const commands = {
   },
   'save-as': () => showDialog('Save Picture As', 'Keep the picture on this device, save a file you can move, or export an image.', [
     ['Cancel'],
-    ['Export PNG', name => { rename(name); commands.export(); }],
+    ['Export…', name => { rename(name); commands.export(); }],
     ['Save Picture', name => { rename(name); savePicture({ as: true }).catch(saveFailed); }],
     ['Save to a File', name => {
       rename(name);
@@ -2216,12 +2255,12 @@ const commands = {
   'select-text': () => { scene.selectAllText(); },
   'check-spelling': checkSpelling,
   spelling: () => preferences.set({ spelling: !preferences.values.spelling }),
-  export: () => rasterCommand(() => savePng(`${title.value || 'Kid Pix'}.png`, createComposite())),
+  export: () => exportPicture(false),
   print: async () => {
     const choice = await askPrint();
     if (choice) rasterCommand(() => { printPicture(createComposite(), choice).catch(() => showStatus('Could not print the picture.')); });
   },
-  stereo: exportStereo,
+  stereo: () => exportPicture(true),
   clear: clearPicture,
   play: () => { if (!state.playing) playUiSound(1003); playPicture(); },
   speak: readText,
@@ -2285,7 +2324,8 @@ const commands = {
   }),
   slideshow: () => { playUiSound(1031); openSlides(true); },
   'paint-zone': () => openSlides(false),
-  'slide-export': exportSlide,
+  'slide-export': () => exportShow(true),
+  'slide-movie': () => exportShow(false),
   'slide-help': () => commands.help(),
   ...slideRoom.commands,
 };

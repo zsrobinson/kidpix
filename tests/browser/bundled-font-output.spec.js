@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 const click = (page, action) => page.locator(`[data-action="${action}"]`).last().evaluate(node => node.click());
 const confirmPrint = page => page.locator('dialog[open]').getByRole('button', { name: 'Print', exact: true }).click();
 const object = { id: 'font', kind: 'text', x: 100, y: 100, width: 235, height: 100, text: 'Font output', font: 'KPX Native Catchup', size: 32, color: '#000000' };
@@ -51,9 +52,9 @@ for (const command of ['export', 'print', 'flipbook']) test(`${command} fails vi
   await expect.poll(() => calls).toBeGreaterThan(0);
   let downloads = 0; page.on('download', () => downloads++);
   await page.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; });
-  await click(page, command); if (command === 'print') await confirmPrint(page); await expect(page.locator('#status')).toContainText('Retry');
+  await click(page, command); if (command === 'print') await confirmPrint(page); if (command === 'export') await confirmExport(page); await expect(page.locator('#status')).toContainText('Retry');
   expect(downloads).toBe(0); expect(await page.evaluate(() => window.printCalls)).toBe(0);
-  await page.unroute('**/fonts/*.ttf?*'); await click(page, command); if (command === 'print') await confirmPrint(page);
+  await page.unroute('**/fonts/*.ttf?*'); await click(page, command); if (command === 'print') await confirmPrint(page); if (command === 'export') await confirmExport(page);
   if (command === 'export') await expect.poll(() => downloads).toBe(1);
   if (command === 'print') await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
   if (command === 'flipbook') await expect(page.locator('#status')).toContainText('Picture added as slide 1');
@@ -61,7 +62,7 @@ for (const command of ['export', 'print', 'flipbook']) test(`${command} fails vi
 test('unrelated pending choice does not block committed raster output', async ({ page }) => {
   await start(page); await page.locator('#paper-canvas').click({ position: { x: 160, y: 140 } }); await page.locator('.object-text').fill('legacy');
   const held = await gate(page); await page.locator('#font').selectOption('KPX Native Catchup'); await expect.poll(held.calls).toBe(1);
-  const downloaded = page.waitForEvent('download'); await click(page, 'export'); await downloaded; held.release();
+  const downloaded = page.waitForEvent('download'); await click(page, 'export'); await confirmExport(page); await downloaded; held.release();
 });
 test('slide advance preflights only its frozen picture and stop retires pending work', async ({ page }) => {
   await start(page); const held = await gate(page);
@@ -81,11 +82,11 @@ test('stereo later image wait cannot mix documents', async ({ page }) => {
   await open(page, data); await expect(page.locator('.object-text')).toHaveText('Font output');
   // Exercise the existing command without exposing a new product control.
   await page.evaluate(() => { const button = document.createElement('button'); button.dataset.action = 'stereo'; button.id = 'stereo-test'; document.querySelector('#app').append(button); });
-  let downloads = 0; page.on('download', () => downloads++); await click(page, 'stereo'); await expect.poll(() => requested).toBe(true);
+  let downloads = 0; page.on('download', () => downloads++); await click(page, 'stereo'); await confirmExport(page); await expect.poll(() => requested).toBe(true);
   await open(page, { ...picture(), objects: [] }); await expect(page.locator('.object-text')).toHaveCount(0);
   release(); await page.waitForTimeout(250); expect(downloads).toBe(0);
   await open(page, data); await expect(page.locator('.object-text')).toHaveText('Font output');
-  const output = page.waitForEvent('download'); await click(page, 'stereo'); await output; expect(downloads).toBe(1);
+  const output = page.waitForEvent('download'); await click(page, 'stereo'); await confirmExport(page); await output; expect(downloads).toBe(1);
 });
 test('@module scene tokens reject forged/reentrant owners and freeze intended patch', async ({ page }) => {
   await page.goto('/');

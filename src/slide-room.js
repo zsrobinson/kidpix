@@ -1,7 +1,8 @@
 // Everything the Slide Show does: the open show, its screen and player, and
 // the commands and dialogs that connect them to saved work.
 import { rebaseProject } from './library.js';
-import { createSlideShow, showDefaults } from './slide-show.js';
+import { createSlideShow, optionsOf, showDefaults } from './slide-show.js';
+import { chosen } from './slide-transitions.js';
 import { createSlideZone } from './slide-zone.js';
 import { createSlidePlayer } from './slide-player.js';
 import { paginate, printLayouts, printPages } from './print-slides.js';
@@ -135,6 +136,17 @@ export function createSlideRoom({ root, playback, library, toStudio, activate, s
     return canvas;
   }
 
+  // What the show is as a movie: every page turns by itself, once through.
+  function reels() {
+    const { show } = model, { seconds, slideSounds } = preferences();
+    return { background: backgroundColors[show.background] ?? '#000000', soundtrack: slideSounds ? show.sound?.src : null,
+      reels: model.slides.filter(slot => slot?.picture).map(slot => {
+        const options = optionsOf(slot);
+        return { picture: { ...slot.picture, preview: slot.preview }, transition: options.transition, wave: () => effects?.wave(chosen(options.transitionSound)),
+          sounds: options.playSound && slideSounds, seconds: options.advance === 'seconds' && !show.manual ? options.seconds : null, least: seconds };
+      }) };
+  }
+
   async function printShow() {
     const total = model.slides.length;
     let layout = 'page', orientation = 'landscape';
@@ -251,7 +263,7 @@ export function createSlideRoom({ root, playback, library, toStudio, activate, s
   };
 
   return {
-    commands, model, player, zone, load, drawPicture, removeShow, isShow: data => data?.format === fileFormat && data.version === 1 && Array.isArray(data.slides),
+    commands, model, player, zone, load, drawPicture, reels, removeShow, isShow: data => data?.format === fileFormat && data.version === 1 && Array.isArray(data.slides),
     get busy() { return busy; },
     set open(value) {
       if (!value) player.stop();

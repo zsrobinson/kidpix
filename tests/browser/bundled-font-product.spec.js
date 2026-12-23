@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 const click = (page, action) => page.locator(`[data-action="${action}"]`).last().evaluate(node => node.click());
 const confirmPrint = page => page.locator('dialog[open]').getByRole('button', { name: 'Print', exact: true }).click();
 const editor = page => page.locator('.object-text').first();
@@ -100,7 +101,7 @@ test('cold/warm catalog, Schoolhouse actual styles, synthesis, focused select an
   await choose(page, 'Catchup'); await family(page, 'Catchup');
   await expect(editor(page)).toHaveCSS('font-weight', '700'); await expect(editor(page)).toHaveCSS('font-style', 'italic');
   await choose(page, 'Schoolhouse'); await family(page, 'Schoolhouse'); expect(new Set(urls).size).toBe(5);
-  const downloadPromise = page.waitForEvent('download'); await click(page, 'export'); const download = await downloadPromise;
+  const downloadPromise = page.waitForEvent('download'); await click(page, 'export'); await confirmExport(page); const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/\.png$/);
   await click(page, 'save');
   const saved = page.waitForEvent('download'); await page.getByRole('button', { name: 'Save to a File', exact: true }).last().click();
@@ -159,12 +160,12 @@ for (const command of ['export', 'print', 'flipbook']) test(`${command} cannot o
   await start(page); const held = await gate(page); await open(page); await expect.poll(held.calls).toBe(1);
   let downloads = 0; page.on('download', () => downloads++);
   await page.evaluate(() => { window.printCalls = 0; window.print = () => window.printCalls++; });
-  await click(page, command); if (command === 'print') await confirmPrint(page);
+  await click(page, command); if (command === 'print') await confirmPrint(page); if (command === 'export') await confirmExport(page);
   await click(page, 'tray:draw');
   await page.locator('#paper-canvas').click({ position: { x: 250, y: 240 } });
   held.release(); await expect(page.locator('#status')).toContainText('Picture changed');
   expect(downloads).toBe(0); expect(await page.evaluate(() => window.printCalls)).toBe(0);
-  await click(page, command); if (command === 'print') await confirmPrint(page);
+  await click(page, command); if (command === 'print') await confirmPrint(page); if (command === 'export') await confirmExport(page);
   if (command === 'export') await expect.poll(() => downloads).toBe(1);
   if (command === 'print') await expect.poll(() => page.evaluate(() => window.printCalls)).toBe(1);
   if (command === 'flipbook') await expect(page.locator('#status')).toContainText('Picture added as slide 1');

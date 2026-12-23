@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 async function api(page, fn, arg) {
  return page.evaluate(async ([source,arg]) => {
    const {stickerTest:t}=await import('/src/main.js');
@@ -94,7 +95,7 @@ test('save/Open and image export retain sticker geometry and original raster',as
  await api(page,t=>t.freshPicture());await api(page,(t,p)=>t.restoreProject(p),saved);
  expect((await snapshot(page)).objects).toEqual(saved.objects);expect((await snapshot(page)).paint).toEqual(saved.paint);
  const download=page.waitForEvent('download');await api(page,t=>t.activate('save'));
- await page.locator('#dialog-actions').getByRole('button',{name:'Export PNG',exact:true}).click();
+ await page.locator('#dialog-actions').getByRole('button',{name:'Export…',exact:true}).click();await confirmExport(page);
  expect((await download).suggestedFilename()).toMatch(/\.png$/);
 });
 for(const fallback of [false,true])for(const input of ['pointer','Space'])test(`held ${input} target change cancels, fallback ${fallback}`,async({page})=>{

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 import { readFile } from 'node:fs/promises';
 import { scenarios } from './scenarios.js';
 import { setTitle } from './title.js';
@@ -196,7 +197,8 @@ test('draw, undo, redo, save, reopen and PNG export', async ({ page }, testInfo)
   expect(await placedObject(page)).toEqual(objectBefore);
   await page.getByRole('button', { name: 'Save Picture', exact: true }).click();
   const pngPromise = page.waitForEvent('download');
-  await page.getByRole('dialog').getByRole('button', { name: 'Export PNG', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Export…', exact: true }).click();
+  await confirmExport(page);
   const png = await pngPromise;
   const pngPath = testInfo.outputPath(png.suggestedFilename());
   await png.saveAs(pngPath);

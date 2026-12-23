@@ -437,6 +437,53 @@ export function askPrint() {
   });
 }
 
+// The original's Export dialog: a name, a format, and the two boxes under it.
+export function askExport({ name, formats, format, stereo = false, small = false, movie = 'movie' }) {
+  return openPanel({
+    heading: 'Export', width: 560, height: 372,
+    content(ui) {
+      const form = make('div', 'export-form');
+      form.innerHTML = `<label class="export-line"><span>Save as:</span><input type="text" name="name" maxlength="80" spellcheck="false" autocomplete="off"></label>
+        <label class="export-line"><span>Format:</span><select name="format">${formats.map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
+        <label class="export-box"><input type="checkbox" name="stereo"><span><b>Include 3D stereographic effects</b>Creates 3D pictures and movies for viewing with Kid Pix 3D glasses.</span></label>
+        <label class="export-box"><input type="checkbox" name="small"><span><b>Reduce the movie size</b>Creates a smaller movie for sharing online or by email.</span></label>`;
+      const field = key => form.querySelector(`[name="${key}"]`);
+      field('name').value = name;
+      field('format').value = format;
+      field('stereo').checked = stereo;
+      field('small').checked = small;
+      const sync = () => { field('small').disabled = field('format').value !== movie; };
+      field('format').addEventListener('change', sync);
+      sync();
+      field('name').setAttribute('autofocus', '');
+      ui.answer = () => ({ name: field('name').value.trim() || name, format: field('format').value, stereo: field('stereo').checked, small: !field('small').disabled && field('small').checked });
+      ui.enter = () => ui.close(ui.answer());
+      ui.dialog.exportAnswer = ui.answer;
+      return form;
+    },
+    actions: [['Cancel', null, { cancel: true }], ['Export', () => document.querySelector('dialog:has(.export-form)').exportAnswer()]],
+  });
+}
+
+// Shows how far a movie has come until `work` is over. Cancel ends it early.
+export async function showProgress(heading, message, work) {
+  const stop = new AbortController();
+  let close = null, bar = null;
+  const panel = openPanel({
+    heading, message, width: 480, height: 268,
+    content(ui) {
+      bar = make('progress', 'export-progress');
+      bar.max = 1; bar.value = 0;
+      bar.setAttribute('aria-label', heading);
+      close = ui.close;
+      return bar;
+    },
+    actions: [['Cancel', 'cancel', { cancel: true }]],
+  }).then(answer => { if (answer !== 'done') stop.abort(); });
+  try { return await work({ signal: stop.signal, onProgress: value => { bar.value = value; } }); }
+  finally { close('done'); await panel; }
+}
+
 // Goes through the unknown words one at a time. `next` gives the word and its
 // suggestions, or nothing when the check is over.
 export function openSpelling({ next, change, learn }) {

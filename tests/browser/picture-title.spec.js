@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 
 const title = page => page.locator('#picture-title');
 const dialog = page => page.locator('dialog[open]');
@@ -35,5 +36,6 @@ test('a picture without a 3D background still exports in 3D', async ({ page }) =
   await page.locator('#paper-canvas').click({ position: { x: 300, y: 300 } });
   const file = page.waitForEvent('download');
   await page.locator('#hit-layer [data-action="stereo"]').click();
+  await confirmExport(page);
   expect((await file).suggestedFilename()).toBe('KidPix1 3D.png');
 });

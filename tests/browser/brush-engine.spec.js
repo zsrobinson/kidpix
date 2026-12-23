@@ -1,5 +1,6 @@
 import { installPaletteClockAudio, openClockPalette, closeClockPalette } from './palette-clock.js';
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 import { PNG } from 'pngjs';
 import { readFile } from 'node:fs/promises';
 
@@ -243,7 +244,8 @@ test('stationary Airbrush paints during held polling, has no release duplicate, 
   await history(page, blank, lastHeld);
   await button(page, 'Save Picture').click();
   const downloaded = page.waitForEvent('download');
-  await page.getByRole('dialog').getByRole('button', { name: 'Export PNG', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Export…', exact: true }).click();
+  await confirmExport(page);
   const download = await downloaded;
   const path = testInfo.outputPath(download.suggestedFilename());
   await download.saveAs(path);

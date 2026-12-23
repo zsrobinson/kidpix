@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { confirmExport } from './export.js';
 import { PNG } from 'pngjs';
 import { setTitle } from './title.js';
 
@@ -216,6 +217,8 @@ test('a slide exports in 3D exactly as its picture does', async ({ page }) => {
   const pixels = async button => {
     const saved = page.waitForEvent('download');
     await button.click();
+    await page.getByLabel('Format:').selectOption('png');
+    await confirmExport(page);
     const file = await saved, chunks = [];
     for await (const chunk of await file.createReadStream()) chunks.push(chunk);
     return { name: file.suggestedFilename(), image: PNG.sync.read(Buffer.concat(chunks)) };
@@ -226,6 +229,6 @@ test('a slide exports in 3D exactly as its picture does', async ({ page }) => {
   await paint(page, 'Go to Slide Show').click();
   await zone(page, 'slide:0').click();
   const slide = await pixels(zone(page, 'slide-export'));
-  expect(slide.name).toBe('KidPix1 3D.png');
+  expect(slide.name).toBe('My Slide Show 3D.png');
   expect(Buffer.compare(slide.image.data, picture.image.data)).toBe(0);
 });

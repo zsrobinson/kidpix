@@ -19,7 +19,7 @@ for(const held of ['save','stereo'])for(const input of ['pointer','Space'])for(c
  const delivered=await page.evaluate(()=>physicalHeldClicks);expect(delivered).toBeLessThanOrEqual(1);
  const activates=input==='Space'||!competing||delivered===1;
  const expected=activates?[semantic,held]:[semantic];expect(await page.evaluate(()=>calls)).toEqual(expected);
- if(activates&&held==='save')await page.locator('dialog[open]').getByRole('button',{name:'Cancel',exact:true}).click();
+ if(activates)await page.locator('dialog[open]').getByRole('button',{name:'Cancel',exact:true}).click();
  // Under Extended Help a touch first explains the button, then leaves help, and only then presses it.
  // Its balloon loads by itself, so give each touch time to be understood.
  for(let taps=0;taps<6&&(await page.evaluate(()=>calls)).length===expected.length;taps++){await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);await page.waitForTimeout(150);}
@@ -37,7 +37,7 @@ for(const held of ['save','stereo'])for(const input of ['pointer','Space'])for(c
   const action=semantic==='same'?held:semantic;await b(page,action).evaluate(b=>b.click());
   if(input==='Space')await page.keyboard.up(' ');else await page.mouse.up();
   expect(await page.evaluate(()=>calls)).toEqual([action]);
-  if(action!=='stereo')await page.locator('dialog[open]').getByRole('button',{name:'Cancel',exact:true}).click();
+  await page.locator('dialog[open]').getByRole('button',{name:'Cancel',exact:true}).click();
   const box=await b(page,'print').boundingBox();await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2);
   expect(await page.evaluate(()=>calls)).toEqual([action,'print']);
  }finally{release();await page.keyboard.up(' ');await page.mouse.up();}

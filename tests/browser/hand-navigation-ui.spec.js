@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { confirmExport } from './export.js';
 import { readFile } from 'node:fs/promises';
 import { PNG } from 'pngjs';
 test.use({ hasTouch: true });
@@ -40,12 +41,12 @@ test('shipped navigation preserves the actual saved picture and PNG across Open'
  async function download(choice) {
   await page.locator('[data-action="save"]').last().evaluate(button=>button.click());
   const pending=page.waitForEvent('download');
-  await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();
+  await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();if(choice==='Export…')await confirmExport(page);
   return readFile(await (await pending).path());
  }
- const before=await download('Save to a File'),beforePNG=PNG.sync.read(await download('Export PNG'));
+ const before=await download('Save to a File'),beforePNG=PNG.sync.read(await download('Export…'));
  await control(page,1).click();expect(await selected(page)).toBe('First');
- const saved=await download('Save to a File'),afterPNG=PNG.sync.read(await download('Export PNG'));
+ const saved=await download('Save to a File'),afterPNG=PNG.sync.read(await download('Export…'));
  expect(JSON.parse(saved)).toEqual(JSON.parse(before));
  expect([afterPNG.width,afterPNG.height]).toEqual([720,542]);
  expect(afterPNG.data.equals(beforePNG.data)).toBe(true);
@@ -56,6 +57,6 @@ test('shipped navigation preserves the actual saved picture and PNG across Open'
  await page.locator('#objects .scene-object').first().click({position:{x:4,y:4}});
  await control(page,-1).click();expect(await selected(page)).toBe('Second');
  expect(JSON.parse(await download('Save to a File'))).toEqual(JSON.parse(saved));
- const openedPNG=PNG.sync.read(await download('Export PNG'));
+ const openedPNG=PNG.sync.read(await download('Export…'));
  expect(openedPNG.data.equals(beforePNG.data)).toBe(true);
 });

@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { confirmExport } from './export.js';
 const button=(page,action)=>page.locator(`#hit-layer [data-action="${action}"]`);
 const heldActor=(page,action)=>page.locator(action==='stereo'?'[data-native-command-motion="export"]':'[data-native-library-motion="backgrounds"]');
 async function prepare(page,{saveReady=true,exportReady=true}={}){
@@ -31,24 +32,14 @@ for(const ready of [false,true])for(const action of ['tray:backgrounds','stereo'
   expect(await page.evaluate(()=>commands)).toEqual(['save','save']);
  }finally{release();await lift(page,input);}
 });
-for(const ready of [false,true])for(const input of ['pointer','Space'])test(`semantic Export preserves held Save ${input}, ready ${ready}`,async({page})=>{
+for(const ready of [false,true])for(const held of ['save','tray:backgrounds'])for(const input of ['pointer','Space'])test(`semantic Export opens its dialog and lets go of held ${held} ${input}, ready ${ready}`,async({page})=>{
  const release=await prepare(page,{exportReady:ready});
  try{
-  await hold(page,'save',input);const saved=page.waitForEvent('download');await button(page,'stereo').evaluate(b=>b.click());
-  await saved;
-  await expect(page.locator('dialog')).not.toBeVisible();expect(await page.evaluate(()=>commands)).toEqual(['stereo']);
-  await lift(page,input);await expect(page.locator('dialog')).toBeVisible({timeout:1000});
-  expect(await page.evaluate(()=>commands)).toEqual(['stereo','save']);
- }finally{release();await lift(page,input);}
-});
-for(const input of ['pointer','Space'])test(`semantic Export preserves held Backgrounds ${input}`,async({page})=>{
- const release=await prepare(page);
- try{
-  await hold(page,'tray:backgrounds',input);const saved=page.waitForEvent('download');await button(page,'stereo').evaluate(b=>b.click());
-  await saved;
-  await expect(heldActor(page,'tray:backgrounds')).toHaveAttribute('data-state','1');
-  await lift(page,input);await expect(button(page,'tray:backgrounds')).toHaveAttribute('aria-pressed','true');
-  expect(await page.evaluate(()=>commands)).toEqual(['stereo','tray:backgrounds']);
+  await hold(page,held,input);await button(page,'stereo').evaluate(b=>b.click());
+  await expect(page.locator('dialog[open]:has(.export-form)')).toBeVisible();await lift(page,input);
+  expect(await page.evaluate(()=>commands)).toEqual(['stereo']);
+  const saved=page.waitForEvent('download');await confirmExport(page);await saved;
+  await expect(page.locator('dialog[open]')).toHaveCount(0);expect(await page.evaluate(()=>commands)).toEqual(['stereo']);
  }finally{release();await lift(page,input);}
 });
 test.describe('physical competing contact',()=>{
@@ -61,6 +52,7 @@ test.describe('physical competing contact',()=>{
    await expect(page.locator('dialog')).not.toBeVisible();expect(await page.evaluate(()=>commands)).toEqual([]);
    await expect(heldActor(page,action)).toHaveAttribute('data-state','1');
    await lift(page,input);expect(await page.evaluate(()=>commands)).toEqual([action]);
+   if(action==='stereo')await page.locator('dialog[open]').getByRole('button',{name:'Cancel',exact:true}).click();
    await button(page,'save').click();await expect(page.locator('dialog')).toBeVisible();
    expect(await page.evaluate(()=>commands)).toEqual([action,'save']);
   }finally{release();await lift(page,input);}

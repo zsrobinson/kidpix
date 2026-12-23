@@ -425,7 +425,7 @@ const scene = createScene($('#objects'), surface, (before, after, ranges) => rem
 const paint = createPaint(canvas, {
   includeForeground: false,
   get pencilPredictionPreview() { return pencilPreview.enabled; },
-  onBigErase: () => clearPicture(),
+  onBigErase: ({ effectIndex }) => firehose.play(effectIndex),
   ensureFont: name => ensureFace(resolveBundledFace(name)),
   onSelectionChange: () => queueMicrotask(() => {
     if (stickerRequest && stickerRequest.identity !== paint.stickerIdentity) retireSticker();
@@ -575,13 +575,17 @@ function textStyle() {
   };
 }
 
+// The chosen option, counted across the tray's rows.
+function effectNumber() {
+  return state.effect + state.page * (state.tray === 'bucket' ? 7 : state.tray === 'mixer' ? 6 : 5);
+}
+
 function syncTool() {
   const group = state.tray;
   const tool = state.tools[group];
   const view = trayState(state);
   const { art } = view;
-  const rowWidth = group === 'bucket' ? 7 : group === 'mixer' ? 6 : 5;
-  const effectIndex = state.effect + state.page * rowWidth;
+  const effectIndex = effectNumber();
   const effect = nativeTrays[art] ? optionTitle(art, effectIndex) : view.effect;
   const next = {
     gradient: null,
@@ -605,6 +609,7 @@ function syncTool() {
   if (group === 'mixer') Object.assign(next, { tool: 'mixer', mode: tool, variant: effect });
   if (group === 'stamp') Object.assign(next, { tool: 'stamp', asset: state.stamp?.src, size: state.sizes.stamp * 3 });
   if (group === 'eraser') Object.assign(next, { tool: 'eraser', variant: tool === 'big' ? 'big' : state.eraserShape, mode: effect, size: state.sizes.eraser * 2 });
+  if (group === 'eraser' && tool === 'big') firehose?.prepareEffect(effectIndex);
   if (group === 'text') Object.assign(next, { tool: 'text', size: state.textSize });
   if (group === 'grab' && tool === 'scissors') Object.assign(next, {
     tool, variant: state.selectionStyle, asset: state.cookie ? original(`tools/cutouts/${state.cookie}.png`) : null,
@@ -2149,6 +2154,13 @@ app.addEventListener('click', event => {
   } else if (!event.target.closest('#palette')) openPalette(false);
 });
 
+// "Click your picture or double-click the eraser option" (guide, page 28).
+document.addEventListener('dblclick', event => {
+  if (state.tray !== 'eraser' || state.tools.eraser !== 'big') return;
+  // The first click redrew the tray, so look at what's there now.
+  const option = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-action^="effect:"]');
+  if (option) firehose.play(effectNumber());
+});
 library.addEventListener('dblclick', event => {
   const control = event.target.closest('[data-asset]');
   const item = library.visibleItems?.[Number(control?.dataset.asset)];

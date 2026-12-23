@@ -121,7 +121,8 @@ const motions = {
     : { from: 'scale(5)', to: `scale(${1 + (1 - p) * 8})`, opacity: Math.min(1, (p - .5) * 5) },
 };
 
-export const TRANSITION_MS = 1500;
+// 120 frames, a sixtieth of a second each (0xca0b8, 0x13d1a8).
+export const TRANSITION_MS = 2000;
 export const transitionCount = 30;
 
 export function transitionStep(id, progress, width, height) {

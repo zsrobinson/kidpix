@@ -1,3 +1,5 @@
+import { pageEraserNames } from './page-erasers.js';
+
 export const toolGroups = [
   ['draw', 'Drawing Tools', 25, 364, 51, 52],
   ['paint', 'Painting Tools', 77, 364, 55, 52],
@@ -134,7 +136,7 @@ const optionNames = {
   wacky: ['Pyramid', 'Drippy Paint', 'Swirls', 'Fracture', 'Triangle Swirls', 'Green Hoops', 'Pixie Dust', 'Kooshie', 'Leaky Pen', 'Scratchy Pen', 'Spiral Pen', 'Zig Zag Pen', 'Bricks', 'Logs', 'Window', 'French Door', 'Wood Door', 'Roof', 'Dot to Dots', 'ABC Text', 'Rainbow', 'Color Tiles', 'Kaleidoscope', 'Splats', 'Fractal Trees'],
   mixer: ['Invert', 'Nuclear', 'Emboss', 'Lighten', 'Sepia', 'Colorize', 'Color Cycle', 'Greyscale', 'Pixellate', 'Posterize', 'Solarize', 'Pinch', 'Spherize', 'Weave', 'Bubble', 'Burlap', 'Spin', 'Shatter', 'Swirl', 'Noise', 'Flip', 'Mosaic'],
   'mixer-wand': ['Smear', 'Smooth', 'Color Remover', 'Colorizer', 'Inverter', 'Embosser', 'Edge Detector', 'Nuclear', 'Solarizer', 'Color Shifter', 'Posterizer', 'Mosaic'],
-  eraser: ['Firecracker', 'Clock Face', 'Iris Heart', 'Iris Star', 'Windmill', 'Page Tear', 'Spiral', 'Implode', 'Engulf', 'Fade', 'Explode', 'Kaleidoscope', 'Waterfall', 'Wipe Right', 'Vanish'],
+  eraser: pageEraserNames,
   scissors: ['Free Cutout', 'Polygon Cutout', 'Circle Cutout', 'Square Cutout', 'Square Cutter', 'Rectangle Cutter', 'Circle Cutter', 'Ellipse Cutter', 'Heart Cutter', 'House Cutter', 'Pear Cutter', 'Car Cutter', 'Tree Cutter', 'Maple Leaf Cutter'],
 };
 

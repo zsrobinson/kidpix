@@ -1824,15 +1824,28 @@ async function exportStereo() {
     if (state.backdrop?.layers?.length) await drawLayers(context, state.backdrop.layers, true);
     else paint.renderForegroundTo(context);
     if (!valid()) return;
-    const lctx = left.getContext('2d');
-    const ldata = lctx.getImageData(0, 0, left.width, left.height);
-    const rdata = context.getImageData(0, 0, right.width, right.height);
-    for (let i = 0; i < ldata.data.length; i += 4) {
-      ldata.data[i + 1] = rdata.data[i + 1];
-      ldata.data[i + 2] = rdata.data[i + 2];
-    }
-    lctx.putImageData(ldata, 0, 0);
+    joinEyes(left, right);
     await savePng(`${title.value || 'Kid Pix'} 3D.png`, left);
+  } catch { showStatus('Could not export the 3D picture.'); }
+}
+// Red for the left eye, green and blue for the right.
+function joinEyes(left, right) {
+  const context = left.getContext('2d');
+  const pixels = context.getImageData(0, 0, left.width, left.height);
+  const { data } = right.getContext('2d').getImageData(0, 0, right.width, right.height);
+  for (let i = 0; i < data.length; i += 4) {
+    pixels.data[i + 1] = data[i + 1];
+    pixels.data[i + 2] = data[i + 2];
+  }
+  context.putImageData(pixels, 0, 0);
+}
+async function exportSlide() {
+  const picture = slideRoom.model.slot()?.picture;
+  if (!picture) { showStatus('Choose a slide with a picture to export it in 3D.'); return; }
+  try {
+    const [left, right] = await Promise.all([slideRoom.drawPicture(picture), slideRoom.drawPicture(picture, { rightEye: true })]);
+    joinEyes(left, right);
+    await savePng(`${picture.title || 'Slide'} 3D.png`, left);
   } catch { showStatus('Could not export the 3D picture.'); }
 }
 
@@ -1867,7 +1880,7 @@ const slideRoom = createSlideRoom({
   enter: open => openSlides(open),
   editPicture: picture => restoreProject(picture),
   sounds: () => (groups.sounds ?? []).flatMap(group => group.items),
-  createScene, prepare: picture => ensureTextFonts(picture.objects ?? []), speech, playTracks, stopTracks,
+  createScene, drawLayers, prepare: picture => ensureTextFonts(picture.objects ?? []), speech, playTracks, stopTracks,
   onChange: () => { syncSlideMenu(); syncSlideCount(); }, preferences: () => preferences.values,
 });
 
@@ -2234,10 +2247,7 @@ const commands = {
   }),
   slideshow: () => { playUiSound(1031); openSlides(true); },
   'paint-zone': () => openSlides(false),
-  'slide-export': () => {
-    const slide = slideRoom.model.slot();
-    if (slide?.picture) download(`${slide.picture.title || 'Slide'}.png`, slide.preview);
-  },
+  'slide-export': exportSlide,
   'slide-help': () => commands.help(),
   ...slideRoom.commands,
 };

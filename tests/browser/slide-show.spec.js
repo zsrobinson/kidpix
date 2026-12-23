@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { PNG } from 'pngjs';
 import { setTitle } from './title.js';
 
 const zone = (page, action) => page.locator(`#slides [data-action="${action}"]`);
@@ -197,4 +198,34 @@ test('printing lays slides out as chosen', async ({ page }) => {
   await dialog(page).getByText('Card / Booklet').click();
   await dialog(page).getByRole('button', { name: 'Print' }).click();
   await expect.poll(() => page.evaluate(() => window.printed)).toEqual([[3, 2]]);
+});
+
+test('a slide exports in 3D exactly as its picture does', async ({ page }) => {
+  await start(page);
+  const place = async (tray, count) => {
+    await page.locator(`#hit-layer [data-action="tray:${tray}"]`).click();
+    await page.locator('#library-tray [data-asset]').first().dblclick();
+    await expect(page.locator('#objects .scene-object')).toHaveCount(count);
+  };
+  await place('backgrounds', 0);
+  await expect.poll(() => page.evaluate(() => {
+    const { data } = document.querySelector('#paper-canvas').getContext('2d').getImageData(300, 200, 1, 1);
+    return data[0] + data[1] + data[2] < 760;
+  })).toBe(true);
+  await place('stickers', 1);
+  const pixels = async button => {
+    const saved = page.waitForEvent('download');
+    await button.click();
+    const file = await saved, chunks = [];
+    for await (const chunk of await file.createReadStream()) chunks.push(chunk);
+    return { name: file.suggestedFilename(), image: PNG.sync.read(Buffer.concat(chunks)) };
+  };
+  const picture = await pixels(page.locator('#hit-layer [data-action="stereo"]'));
+  await paint(page, 'Add Picture to Slide Show').click();
+  await expect(status(page)).toContainText('slide 1');
+  await paint(page, 'Go to Slide Show').click();
+  await zone(page, 'slide:0').click();
+  const slide = await pixels(zone(page, 'slide-export'));
+  expect(slide.name).toBe('KidPix1 3D.png');
+  expect(Buffer.compare(slide.image.data, picture.image.data)).toBe(0);
 });

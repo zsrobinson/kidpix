@@ -144,8 +144,10 @@ export function createPaint(canvas, hooks = {}) {
   const paintAudio = createPaintAudio(hooks.soundEffects === false ? null : originalTools)
   const display = canvas.getContext('2d', { willReadFrequently: true })
   const art = makeSurface(width, height, true)
-  const preview = makeSurface(width, height)
-  const work = makeSurface(width, height)
+  // Every surface the visible canvas is composed from stays in CPU memory with
+  // it. Mixing in a GPU surface costs a full-page readback per pointer event.
+  const preview = makeSurface(width, height, true)
+  const work = makeSurface(width, height, true)
   const sample = makeSurface(width, height, true)
   const snapshotInk = makeSurface(width, height, true)
   const imageCache = new Map()
@@ -1256,12 +1258,13 @@ export function createPaint(canvas, hooks = {}) {
     return true
   }
 
-  function save() {
+  function save({ raw = false } = {}) {
     return {
       version: 1,
       width,
       height,
-      art: visibleInk().canvas.toDataURL(),
+      // Encoding a PNG takes tens of milliseconds on the drawing thread.
+      art: raw ? visibleInk().getImageData(0, 0, width, height) : visibleInk().canvas.toDataURL(),
       background: background?.url || null,
       foreground: foreground?.url || null,
       paper: paper?.url || null,
@@ -1276,7 +1279,7 @@ export function createPaint(canvas, hooks = {}) {
     stickerDocument++
     const request = ++updateId
     const [ink, base, front, texture] = await Promise.all([
-      loadAsset(state.art),
+      state.art instanceof ImageData ? state.art : loadAsset(state.art),
       loadAsset(state.background),
       loadAsset(state.foreground),
       loadAsset(state.paper),
@@ -1284,7 +1287,8 @@ export function createPaint(canvas, hooks = {}) {
     if (request !== updateId) return false
     cancel()
     art.clearRect(0, 0, width, height)
-    if (ink) art.drawImage(ink, 0, 0, width, height)
+    if (ink instanceof ImageData) art.putImageData(ink, 0, 0)
+    else if (ink) art.drawImage(ink, 0, 0, width, height)
     background = base ? { image: base, url: state.background } : null
     foreground = front ? { image: front, url: state.foreground } : null
     paper = texture ? { image: texture, url: state.paper } : null
@@ -1315,6 +1319,7 @@ export function createPaint(canvas, hooks = {}) {
     if (options.tool === 'sound' && 'level' in next) respondToSound()
     if (Object.keys(next).every(key => key === 'level' || key === 'pitch')) return
     const brush = activeOptions({})
+    paintAudio.prepare(brush)
     if (brush.tool === 'spray') {
       const moving = ['moving', 'moving-spray'].includes(brush.mode)
       const id = 24000 + 100 * ((brush.effectIndex ?? 0) % (moving ? 20 : 15))

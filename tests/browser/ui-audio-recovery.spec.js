@@ -181,11 +181,13 @@ test('Undo replacement ignores stale terminal events on previous real media', as
   const actor=page.locator('#native-buttons .native-animation');
   await undo.evaluate(c=>c.click());await expect(actor).toBeVisible();
   await expect.poll(()=>page.evaluate(()=>window.uiMedia.some(a=>a.src.includes('easel-1011.wav')&&a.didPlay))).toBe(true);
+  // A finished player drops its src, so keep hold of this one.
+  await page.evaluate(()=>{window.staleMedia=window.uiMedia.find(a=>a.src.includes('easel-1011.wav'));});
   await page.clock.pauseAt(new Date(Date.now()+1000));
   await undo.evaluate(c=>c.click());await page.clock.runFor(2500);
   await expect(actor).toBeVisible();
   await page.evaluate(()=>{
-    const audio=window.uiMedia.filter(a=>a.src.includes('easel-1011.wav'))[0];
+    const audio=window.staleMedia;
     // Explicit stale delivery tests ownership, separate from real lifecycle tests.
     for(const type of ['ended','pause','abort','emptied'])audio.dispatchEvent(new Event(type));
   });

@@ -1,4 +1,5 @@
 import { paintBrushIndex } from './paint-original.js'
+import { soundEngine } from './sound-engine.js'
 
 // Start, movement loop, end, and N/E/S/W cues from KPD3.cfg.
 const drawing = {
@@ -52,28 +53,25 @@ function cues(options) {
   return realistic[paintBrushIndex(options)]
 }
 
-export function createPaintAudio(base) {
-  const cache = new Map()
+export function createPaintAudio(base, engine = base ? soundEngine() : null) {
+  const playing = new Map()
   let current = null
   let movement = null
   let lastDirection = -1
 
+  const url = id => `${base}wacky-sounds/${id}.mp3`
+
+  // Each cue has one voice: asking for it again restarts it.
   function clip(id, loop = false) {
     if (!base || !id) return null
-    if (!cache.has(id)) {
-      const audio = new Audio(`${base}wacky-sounds/${id}.mp3`)
-      audio.volume = 0.42
-      cache.set(id, audio)
-    }
-    const audio = cache.get(id)
-    audio.loop = loop
-    audio.currentTime = 0
-    audio.play().catch(() => {})
-    return audio
+    playing.get(id)?.stop()
+    const voice = engine.play(url(id), { loop, volume: 0.42 })
+    playing.set(id, voice)
+    return voice
   }
 
   function stop(complete = false) {
-    movement?.pause()
+    movement?.stop()
     movement = null
     if (complete) clip(current?.[2])
     current = null
@@ -81,6 +79,10 @@ export function createPaintAudio(base) {
   }
 
   return {
+    prepare(options) {
+      const next = base && cues(options)
+      if (next) for (const id of new Set(next.flat())) if (id) engine.prepare(url(id))
+    },
     start(options) {
       stop()
       current = cues(options)
@@ -98,14 +100,14 @@ export function createPaintAudio(base) {
       if (movement && direction === lastDirection) return
       const id = current[3]?.[direction] || current[1]
       if (!id) return
-      movement?.pause()
+      movement?.stop()
       movement = clip(id, true)
       lastDirection = direction
     },
     stop,
     destroy() {
-      for (const audio of cache.values()) audio.pause()
-      cache.clear()
+      for (const voice of playing.values()) voice.stop()
+      playing.clear()
     },
   }
 }

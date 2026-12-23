@@ -11,7 +11,9 @@ import { interactionOwner, onInteractionInactive } from './interaction-owner.js'
 import './style.css';
 import { createPaint } from './paint.js';
 import { createPencilPreviewPreference } from './pencil-preview-preference.js';
-import { createScene } from './scene.js';
+import { createScene, placedSize } from './scene.js';
+import { attachLibraryDrag } from './library-drag.js';
+import { createAutosave, openDocuments } from './autosave.js';
 import { makeId } from './id.js';
 import { readData, recordMedia } from './recording.js';
 import { editStamp, cancelStampEditor } from './native-stamp-editor.js';
@@ -271,8 +273,15 @@ function scaleStudio() {
 new ResizeObserver(scaleStudio).observe(app);
 scaleStudio();
 
+const autosave = createAutosave({
+  documents: openDocuments(),
+  capture: { picture: () => project({ raw: true }), slides: () => slideShow() },
+  busy: () => interactionOwner(document).busy() || Boolean(firehose?.busy) || loadingProject,
+});
+
 function remember(entry) {
   if (loadingProject) return;
+  autosave.touch('picture');
   undoFaceRedo = false;
   undoStack.push(entry);
   if (undoStack.length > 32) undoStack.shift();
@@ -359,6 +368,7 @@ function history(direction, fromFace = false) {
     state.backdrop = entry[direction === 'undo' ? 'before' : 'after'];
   } else paint[direction]();
   target.push(entry);
+  autosave.touch('picture');
   if (fromFace) undoFaceRedo = direction === 'undo';
   syncHistory();
   if (state.tray === 'text') updateActionMotion();
@@ -398,7 +408,7 @@ function playUiSound(id) {
   uiSound?.pause();
   uiSound = new Audio(original(`ui/easel-${id}.wav`));
   uiSound.volume = .65;
-  uiSound.play().catch(() => {});
+  playUiAudio(uiSound);
 }
 
 function playAnimationSound(id) {
@@ -560,6 +570,8 @@ function readText() {
   const payload = readPayload();
   speech.submit('TextRead', [{ ...payload, signature: JSON.stringify(payload) }]);
 }
+$('#objects').addEventListener('input', () => autosave.touch('picture'));
+title.addEventListener('input', () => autosave.touch('picture'));
 $('#objects').addEventListener('scenechange', () => { if (['text', 'grab'].includes(state.tray)) updateActionMotion(); });
 document.addEventListener('selectionchange', () => { if (state.tray === 'text') updateActionMotion(); });
 for (const type of ['pagehide', 'blur']) window.addEventListener(type, () => speech.retire('TextRead'));
@@ -1133,6 +1145,34 @@ surface.addEventListener('drop', event => {
   applyAsset(item, coordinates(event));
 });
 
+function placeAt(item, event) {
+  objectPlacement = null;
+  state.selectedAsset = item;
+  highlightLibraryItem(library, item);
+  applyAsset(item, coordinates(event));
+}
+
+attachLibraryDrag({
+  library, surface, owner: interactionOwner(document), sizeFor: item => item.group === 'stamps'
+    ? { width: state.sizes.stamp * 3, height: state.sizes.stamp * 3 }
+    : item.group === 'sounds' ? { width: 72, height: 72 } : placedSize(item),
+  itemFor: tile => library.visibleItems?.[Number(tile.dataset.asset)],
+  onDrop: placeAt,
+});
+
+// With a sticker, animation or movie picked, a tap on the page puts it there.
+// Backgrounds replace the drawing, so they still need a drag or double-tap.
+let tapPlaces = false;
+let pressType = 'mouse';
+app.addEventListener('pointerdown', event => {
+  pressType = event.pointerType;
+  tapPlaces = event.target === canvas && !paperOpen && $('#palette').hidden && !state.pickColor && !state.playing && pathPointer === null;
+}, { capture: true });
+canvas.addEventListener('click', event => {
+  const item = state.selectedAsset;
+  if (tapPlaces && item?.src && ['stickers', 'toons', 'movies'].includes(item.group) && libKeys.has(state.tray)) placeAt(item, event);
+});
+
 canvas.addEventListener('pointerdown', event => {
   if (pathPointer === 'pending' && scene.pathStart(event)) {
     pathPointer = event.pointerId;
@@ -1261,6 +1301,7 @@ function freshPicture() {
   redoStack.length = 0;
   syncHistory();
   title.value = 'KidPix1';
+  autosave.touch('picture');
   selectTray('draw');
 }
 
@@ -1294,6 +1335,7 @@ function createComposite(result = document.createElement('canvas')) {
 // This operation owns the whole picture, independently of rollover and panel choices.
 firehose = createFirehoseOperation({ surface, canvas, original,
   suspendRollover: () => nativeRollovers?.suspend('firehose'),
+  hoseLayer: $('#paint-zone'), restingTank: () => nativeSprites?.get('firehose'),
   settle() {
     speech.retire('TextRead');
     cancelRecordedPathInput();
@@ -1386,8 +1428,39 @@ function download(name, content) {
   if (content instanceof Blob) setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-function project() {
-  return { version: 1, format: 'kidpix-web', title: title.value, paint: paint.save(), objects: scene.snapshot(), sound: state.sound, narration: state.narration, backdrop: state.backdrop };
+// iPad and phones have no useful download folder for a picture; their share
+// sheet offers Save Image. Anything else, or a refusal, downloads the file.
+async function savePng(name, source) {
+  const blob = await new Promise(resolve => source.toBlob(resolve, 'image/png'));
+  const filename = name.replace(/[\\/:*?"<>|]/g, '_');
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare) {
+    const files = [new File([blob], filename, { type: 'image/png' })];
+    if (navigator.canShare({ files })) {
+      try { await navigator.share({ files }); return; }
+      catch (error) { if (error?.name === 'AbortError') return; }
+    }
+  }
+  download(filename, blob);
+}
+
+function slideShow() {
+  return {
+    version: 1, format: 'kidpix-web-slides', title: $('#slide-title').value, slides, sound: slideSound, transitions: slideTransitions,
+  };
+}
+
+function openSlideShow(data) {
+  const imported = rebaseProject(data);
+  slides = imported.slides;
+  slideSound = imported.sound ?? null;
+  slideTransitions = Boolean(data.transitions);
+  $('#slide-title').value = data.title || 'My Slide Show';
+  selectedSlide = 0;
+  slidePage = 0;
+}
+
+function project({ raw = false } = {}) {
+  return { version: 1, format: 'kidpix-web', title: title.value, paint: paint.save({ raw }), objects: scene.snapshot(), sound: state.sound, narration: state.narration, backdrop: state.backdrop };
 }
 
 async function restoreProject(data) {
@@ -1406,6 +1479,7 @@ async function restoreProject(data) {
     state.narration = data.narration ?? null;
     state.backdrop = data.backdrop ?? null;
     title.value = data.title || 'KidPix1';
+    autosave.touch('picture');
     undoStack.length = 0;
     redoStack.length = 0;
     syncHistory();
@@ -1446,7 +1520,7 @@ async function exportStereo() {
       ldata.data[i + 2] = rdata.data[i + 2];
     }
     lctx.putImageData(ldata, 0, 0);
-    download(`${title.value || 'Kid Pix'} 3D.png`, left.toDataURL());
+    await savePng(`${title.value || 'Kid Pix'} 3D.png`, left);
   } catch { showStatus('Could not export the 3D picture.'); }
 }
 
@@ -1618,7 +1692,7 @@ const commands = {
     if (!entries.length) state.category = 0;
     showLibrary();
   },
-  export: () => rasterCommand(() => download(`${title.value || 'Kid Pix'}.png`, createComposite().toDataURL())),
+  export: () => rasterCommand(() => savePng(`${title.value || 'Kid Pix'}.png`, createComposite())),
   print: () => rasterCommand(() => window.print()),
   stereo: exportStereo,
   clear: clearPicture,
@@ -1678,6 +1752,7 @@ const commands = {
     slides.push({ preview: createComposite().toDataURL(), picture: project() });
     selectedSlide = slides.length - 1;
     slidePage = Math.floor(selectedSlide / 12);
+    autosave.touch('slides');
     showStatus(`Picture added as slide ${slides.length}.`);
   }),
   slideshow: () => { playUiSound(1031); openSlides(true); },
@@ -1685,12 +1760,13 @@ const commands = {
   'slide-play': playSlides,
   'slide-up': () => { slidePage = Math.max(0, slidePage - 1); showSlides(); },
   'slide-down': () => { slidePage = Math.min(Math.max(0, Math.floor((slides.length - 1) / 12)), slidePage + 1); showSlides(); },
-  'slide-transition': () => { slideTransitions = !slideTransitions; showSlides(); },
+  'slide-transition': () => { slideTransitions = !slideTransitions; autosave.touch('slides'); showSlides(); },
   'slide-sound': () => showPicker('Slide Show Sound', (groups.sounds ?? []).flatMap(group => group.items), sound => {
     slideSound = sound;
+    autosave.touch('slides');
     showSlides();
   }),
-  'slide-sound-off': () => { slideSound = null; showSlides(); },
+  'slide-sound-off': () => { slideSound = null; autosave.touch('slides'); showSlides(); },
   'slide-export': () => {
     const slide = slides[selectedSlide];
     if (slide) download(`${slide.picture.title || 'Slide'}.png`, slide.preview);
@@ -1706,16 +1782,14 @@ const commands = {
     image.remove();
   },
   'stop-slides': stopSlides,
-  'slide-new': () => showDialog('Create a new Slide Show?', 'This clears the current set of slides.', [['Cancel'], ['New Slide Show', () => { slides = []; selectedSlide = 0; slidePage = 0; showSlides(); }]]),
-  'slide-delete': () => { if (slides[selectedSlide]) { slides.splice(selectedSlide, 1); selectedSlide = Math.max(0, selectedSlide - 1); slidePage = Math.floor(selectedSlide / 12); showSlides(); } },
+  'slide-new': () => showDialog('Create a new Slide Show?', 'This clears the current set of slides.', [['Cancel'], ['New Slide Show', () => { slides = []; selectedSlide = 0; slidePage = 0; autosave.touch('slides'); showSlides(); }]]),
+  'slide-delete': () => { if (slides[selectedSlide]) { slides.splice(selectedSlide, 1); selectedSlide = Math.max(0, selectedSlide - 1); slidePage = Math.floor(selectedSlide / 12); autosave.touch('slides'); showSlides(); } },
   'slide-open': () => {
     const picture = slides[selectedSlide]?.picture;
     if (picture) restoreProject(picture).then(() => openSlides(false)).catch(error => showStatus(error.message));
   },
   'slide-help': () => showStatus('Use Flipbook in the Paint Zone to add slides.'),
-  'slide-save': () => download(`${$('#slide-title').value || 'Slide Show'}.kidpix-web`, new Blob([JSON.stringify({
-    version: 1, format: 'kidpix-web-slides', title: $('#slide-title').value, slides, sound: slideSound, transitions: slideTransitions,
-  })], { type: 'application/json' })),
+  'slide-save': () => download(`${$('#slide-title').value || 'Slide Show'}.kidpix-web`, new Blob([JSON.stringify(slideShow())], { type: 'application/json' })),
 };
 
 let nativeLibraryMotion;
@@ -1850,6 +1924,7 @@ async function activate(action) {
   }
 }
 
+let placementHinted = false;
 app.addEventListener('click', event => {
   const assetButton = event.target.closest('[data-asset]');
   if (assetButton) {
@@ -1858,6 +1933,10 @@ app.addEventListener('click', event => {
       state.selectedAsset = item;
       highlightLibraryItem(library, item);
       if (state.tray === 'stamp' || event.detail === 0) applyAsset(item);
+      else if (!placementHinted && pressType !== 'mouse' && ['stickers', 'toons', 'movies'].includes(item.group)) {
+        placementHinted = true;
+        showStatus('Drag it onto the page, or tap where you want it.', 3500);
+      }
     }
     return;
   }
@@ -1883,7 +1962,7 @@ $('#slide-grid').addEventListener('dblclick', event => {
   const card = event.target.closest('.slide-card');
   if (card && slides[selectedSlide]) commands['slide-open']();
 });
-$('#slide-title').addEventListener('change', () => showSlides());
+$('#slide-title').addEventListener('change', () => { autosave.touch('slides'); showSlides(); });
 
 app.addEventListener('change', async event => {
   const generation = pictureGeneration;
@@ -1925,13 +2004,8 @@ app.addEventListener('change', async event => {
       const data = JSON.parse(await file.text());
       if (generation !== pictureGeneration || firehose.busy) return;
       if (data.format === 'kidpix-web-slides' && data.version === 1 && Array.isArray(data.slides)) {
-        const imported = rebaseProject(data);
-        slides = imported.slides;
-        slideSound = imported.sound ?? null;
-        slideTransitions = Boolean(data.transitions);
-        $('#slide-title').value = data.title || 'My Slide Show';
-        selectedSlide = 0;
-        slidePage = 0;
+        openSlideShow(data);
+        autosave.touch('slides');
         openSlides(true);
       } else {
         await restoreProject(data);
@@ -2038,6 +2112,8 @@ loadNativeUi().then(manifest => {
   nativeLibraryMotion = attachLibraryMotion(manifest, $('#hit-layer'), nativeSprites, $('#native-buttons'), { onGroup: (group, name) => nativeRollovers?.cancelGroup(group, name), onReady: name => nativeRollovers?.cancel(name) });
   nativeToolTabMotion = attachToolTabMotion(manifest, $('#hit-layer'), nativeSprites, $('#native-buttons'), { readSelection: () => state.tray, onGroup: (group, name) => nativeRollovers?.cancelGroup(group, name), onReady: name => nativeRollovers?.cancel(name) });
   nativeCommandMotion = attachCommandMotion(manifest, $('#hit-layer'), nativeSprites, $('#native-buttons'), { readSelection: () => state.extendedHelp, onGroup: (group, name) => nativeRollovers?.cancelGroup(group, name), onReady: name => nativeRollovers?.cancel(name) });
+  // Ready before the first press, once the visible controls have loaded.
+  setTimeout(() => firehose.prepare(), 1500);
   nativeRollovers = attachNativeRollovers(manifest, $('#hit-layer'), nativeSprites, $('#native-buttons'), { ...paperOptions, fallbackNames: [...nativeLibraryMotion.names, ...nativeToolTabMotion.names, ...nativeCommandMotion.names], enabled: name => !nativeLibraryMotion.ready(name) && !nativeToolTabMotion.ready(name) && !nativeCommandMotion.ready(name) });
   const cancelLibraryRollover = nativeRollovers.cancel;
   const cancelLibraryGroup = nativeRollovers.cancelGroup;
@@ -2089,3 +2165,17 @@ loadCatalog().then(catalog => {
   catalogStatus = 'Run npm run import:original to load the trial libraries.';
   if (libKeys.has(state.tray)) showLibrary();
 });
+
+// iPadOS may discard a hidden tab without another event, so save at once, but
+// never while a picture is half loaded.
+const saveNow = () => { if (!loadingProject) autosave.flush({ force: true }); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+window.addEventListener('pagehide', saveNow);
+async function restoreSession() {
+  const [picture, slideshow] = await Promise.all([autosave.read('picture'), autosave.read('slides')]);
+  if (Array.isArray(slideshow?.slides) && !slides.length) openSlideShow(slideshow);
+  // Anything already drawn this visit wins over the saved picture.
+  if (!picture || undoStack.length || redoStack.length) return;
+  await restoreProject(picture);
+}
+restoreSession().catch(() => showStatus('Could not reopen your last picture.'));

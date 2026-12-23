@@ -43,6 +43,7 @@ export function rebaseProject(picture) {
       return path ? original(path) : value;
     }
     if (Array.isArray(value)) return value.map(item => rebase(item));
+    if (value?.data instanceof Uint8ClampedArray) return value;
     if (value && typeof value === 'object') {
       return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, rebase(item, name)]));
     }

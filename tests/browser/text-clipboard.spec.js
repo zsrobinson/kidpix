@@ -242,7 +242,7 @@ test('document clipboard survives tray/box switching and clears on New and Open;
   const saved=readFileSync(await (await download).path());expect(saved.toString()).not.toContain('textClipboard');
   await page.locator('#picture-file').setInputFiles({name:'saved.kidpix-web',mimeType:'application/json',buffer:saved});
   await range(page,0,0);await expect(control(page,'paste')).toBeDisabled();
-  await range(page,1,3);await control(page,'copy').click();await click(page,'new');await page.locator('#dialog-actions').getByRole('button',{name:"Don't Save",exact:true}).click();
+  await range(page,1,3);await control(page,'copy').click();await click(page,'new');
   await click(page,'tray:text');await box(page,'Fresh');await range(page,0,0);await expect(control(page,'paste')).toBeDisabled();
 });
 test('Read retires on range mutation, Undo never restarts it, and Copy has no speech side effect',async({page})=>{

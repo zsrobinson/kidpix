@@ -141,6 +141,8 @@ export function createNativeHelp({ studio, topicOf, onMode, loadFont = async () 
   const block = event => { event.preventDefault(); event.stopImmediatePropagation(); };
   function press(event) {
     if (!active) { warm = false; item = null; hide(); return; }
+    // A dialog that opened meanwhile takes its own clicks.
+    if (event.target.closest?.('dialog')) { help.active = false; return; }
     block(event);
     swallow = event.pointerId;
     const element = event.pointerType === 'touch' ? helpItem(event.target) : null;

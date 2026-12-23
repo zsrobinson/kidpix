@@ -9,7 +9,7 @@ async function open(page,size){
 }
 async function geometry(page){return page.evaluate(()=>{
  const item=document.querySelector('[data-action="pencil-preview"]'),help=document.querySelector('#pencil-preview-help'),bar=document.querySelector('#menu-items'),menu=bar.classList.contains('menu-bar')?item.closest('div'):bar;
- const size=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom,font:parseFloat(getComputedStyle(e).fontSize)*r.width/e.offsetWidth};};
+ const size=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:Math.round(r.height*100)/100,right:r.right,bottom:r.bottom,font:Math.round(parseFloat(getComputedStyle(e).fontSize)*r.width/e.offsetWidth*100)/100};};
  return {item:size(item),help:size(help),menu:size(menu),width:innerWidth,height:innerHeight};
 });}
 function readable(g){

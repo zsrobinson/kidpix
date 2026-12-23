@@ -43,6 +43,7 @@ import { createNativeActionMotion, actionTarget } from './native-action-motion.j
 import { createNativeCategoryMotion, createCategoryIdentity } from './native-category-motion.js';
 import { createNativeStampMotion } from './native-stamp-motion.js';
 import { createNativeSecondaryMotion } from './native-secondary-motion.js';
+import { HEARING_MS, latestWindow, measureSound } from './sound-art.js';
 
 // Install before any application or popup capture handler.
 interactionOwner(document);
@@ -61,7 +62,6 @@ let catalogStatus = 'Loading the original libraries…';
 let soundPreview;
 let picturePlayers = [];
 let soundInput;
-let soundMeter;
 let micRequest = 0;
 let notice;
 let loadingProject = false;
@@ -426,6 +426,7 @@ const paint = createPaint(canvas, {
   includeForeground: false,
   get pencilPredictionPreview() { return pencilPreview.enabled; },
   onBigErase: ({ effectIndex }) => firehose.play(effectIndex),
+  listen,
   ensureFont: name => ensureFace(resolveBundledFace(name)),
   onSelectionChange: () => queueMicrotask(() => {
     if (stickerRequest && stickerRequest.identity !== paint.stickerIdentity) retireSticker();
@@ -597,7 +598,6 @@ function syncTool() {
     tool, variant: effect?.toLowerCase() || 'realistic',
     mode: tool === 'brush' ? state.alt ? 'wacky' : 'realistic'
       : tool === 'spray' ? state.alt ? 'moving' : 'shapes' : state.alt ? 'hands-free' : 'mouse',
-    ...(tool === 'sound' ? { level: soundMeter ? soundLevel() : 0 } : {}),
   });
   if (group === 'bucket') Object.assign(next, {
     tool: 'bucket', mode: tool === 'gradient' ? 'blend' : tool === 'pattern' ? 'pattern' : 'single',
@@ -1171,33 +1171,39 @@ function coordinates(event) {
   };
 }
 
-function soundLevel() {
-  if (!soundMeter) return 0;
-  const buffer = new Uint8Array(soundMeter.fftSize);
-  soundMeter.getByteTimeDomainData(buffer);
-  return Math.sqrt(buffer.reduce((sum, value) => sum + ((value - 128) / 128) ** 2, 0) / buffer.length);
+// Listens the way the program did: a fresh look about every 186 ms.
+function listen() {
+  if (!soundInput) return null;
+  const now = performance.now();
+  if (!soundInput.heard || now - soundInput.heardAt >= HEARING_MS) {
+    soundInput.meter.getFloatTimeDomainData(soundInput.buffer);
+    soundInput.heard = measureSound(latestWindow(soundInput.buffer, soundInput.context.sampleRate));
+    soundInput.heardAt = now;
+  }
+  return soundInput.heard;
 }
 
 async function enableMicrophone() {
-  if (soundInput || !navigator.mediaDevices?.getUserMedia) return;
+  if (soundInput) return;
   const request = ++micRequest;
+  let stream, context;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (request !== micRequest) { stream.getTracks().forEach(track => track.stop()); return; }
-    const context = new AudioContext();
-    await context.resume();
-    if (request !== micRequest) { stream.getTracks().forEach(track => track.stop()); context.close(); return; }
-    soundMeter = context.createAnalyser();
-    soundMeter.fftSize = 256;
-    context.createMediaStreamSource(stream).connect(soundMeter);
-    soundInput = { context, stream };
-    const refresh = () => {
-      if (!soundInput) return;
-      if (state.tray === 'paint' && state.tools.paint === 'sound') paint.setOptions({ level: soundLevel() });
-      requestAnimationFrame(refresh);
-    };
-    refresh();
-  } catch { showStatus('Allow microphone access to paint with sound.'); }
+    // Voice processing would remove the very sounds a brush should follow.
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false } });
+    if (request === micRequest) {
+      context = new AudioContext();
+      await context.resume();
+    }
+  } catch { if (request === micRequest) showStatus('Allow microphone access to paint with sound.'); }
+  if (request !== micRequest || !context) {
+    stream?.getTracks().forEach(track => track.stop());
+    context?.close().catch(() => {});
+    return;
+  }
+  const meter = context.createAnalyser();
+  meter.fftSize = 8192;
+  context.createMediaStreamSource(stream).connect(meter);
+  soundInput = { context, stream, meter, buffer: new Float32Array(meter.fftSize) };
 }
 
 function stopMicrophone() {
@@ -1206,7 +1212,6 @@ function stopMicrophone() {
   soundInput.stream.getTracks().forEach(track => track.stop());
   soundInput.context.close().catch(() => {});
   soundInput = null;
-  soundMeter = null;
 }
 
 async function loadedImage(source) {
@@ -2062,7 +2067,7 @@ async function activate(action) {
   if (firehose?.busy) { nativeToolTabMotion?.completeActivation(); nativeCommandMotion?.cancel(); return; }
   const [id, value] = action.split(':');
   const group = state.tray;
-  if (id === 'tray') { if (!nativeLibraryMotion?.ownsCue(action) && !nativeToolTabMotion?.ownsCue(action)) playUiSound(libKeys.has(value) && value !== 'stamp' ? 1000 : 1002); stopMicrophone(); selectTray(value); nativeToolTabMotion?.completeActivation(); }
+  if (id === 'tray') { if (!nativeLibraryMotion?.ownsCue(action) && !nativeToolTabMotion?.ownsCue(action)) playUiSound(libKeys.has(value) && value !== 'stamp' ? 1000 : 1002); stopMicrophone(); selectTray(value); if (value === 'paint' && state.tools.paint === 'sound') enableMicrophone(); nativeToolTabMotion?.completeActivation(); }
   else if (id === 'tool') {
     if (value === 'spray') paint.resetNativeSpray();
     state.tools[group] = value;

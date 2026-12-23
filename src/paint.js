@@ -12,6 +12,7 @@ import { selectNativeShape, drawNativeShape, drawNativeSprayFrame } from './nati
 import { createNativeMovingPaint } from './native-moving-paint.js'
 import { createNativeBrushTracking, nativeBrushLine, resolveNativeBrushLineSpacing } from './native-brush-tracking.js'
 import { createNativeMarkerStroke } from './native-marker.js'
+import { SILENCE, SOUND_BRUSHES, startHandsFree, startSoundStroke } from './sound-art.js'
 import { ABC_FONT, loadWackyArt, startWackyStroke, wackyArtNames, wackyLine, wackyName } from './wacky-brushes.js'
 
 const shapes = new Set(['line', 'curve', 'rectangle', 'ellipse', 'polygon'])
@@ -213,7 +214,7 @@ export function createPaint(canvas, hooks = {}) {
   let soundStroke = null
   let cutoutRegions = null
   let cutoutRequest = null
-  let lastSoundAt = 0
+  let soundRender = null
   let pendingShape = null
   let selection = null
   const freshSelections = new WeakMap()
@@ -400,7 +401,8 @@ export function createPaint(canvas, hooks = {}) {
     settleWacky()
     movingPaint.flush()
     paintAudio.stop()
-    soundStroke = null
+    if (current?.type === 'sound') rest(current)
+    finishSound()
     pendingShape = null
     clearPreview()
     render()
@@ -602,43 +604,80 @@ export function createPaint(canvas, hooks = {}) {
     remember(before, kind)
   }
 
+  const soundSurface = brush => ({
+    ink: preview, make: makeSurface, page: { width, height }, color: channels(brush.color),
+    size: Math.max(1, Math.min(3, (brush.sizeIndex ?? 1) + 1)),
+    under() { compose(sample, { includeForeground: false }); return sample },
+  })
+  const soundBrush = brush => (brush.effectIndex ?? 0) % SOUND_BRUSHES
+  const isHandsFree = brush => brush.tool === 'sound' && brush.mode === 'hands-free'
+
+  // One undo step covers what a sound painted and any coasting after it, which
+  // joins the picture without a step of its own.
+  function rest(current) {
+    current.stroke.settle()
+    if (current.recorded) {
+      overlayStrokeTo(art, current)
+      clearPreview()
+    } else if (current.painted) commitPreview(current, 'sound')
+    else clearPreview()
+    current.recorded = current.painted = false
+  }
+
   function finishSound() {
     if (!soundStroke) return
     const current = soundStroke
     soundStroke = null
-    commitPreview(current, 'sound')
+    rest(current)
   }
 
-  function respondToSound() {
-    const now = performance.now()
-    const level = Number(options.level) || 0
-    if (level < 0.018) {
-      if (soundStroke && now - lastSoundAt > 230) finishSound()
-      return
+  const heard = () => hooks.listen?.() || SILENCE
+
+  function pollSound() {
+    if (soundRender !== null || !(gesture?.type === 'sound' || isHandsFree(options) && hooks.listen)) return
+    soundRender = requestAnimationFrame(now => {
+      soundRender = null
+      if (gesture?.type === 'sound') holdSound(gesture, now)
+      else if (isHandsFree(options)) fly(now)
+      pollSound()
+    })
+  }
+
+  function holdSound(current, now) {
+    // The program looks at the pointer and the sound about every 5 ms.
+    const turns = Math.max(1, Math.min(12, Math.trunc((now - current.polledAt) / 5)))
+    current.polledAt = now
+    const sound = heard()
+    for (let turn = 0; turn < turns; turn++) current.painted = current.stroke.poll(sound, nativePoint(current.end)) || current.painted
+    render()
+  }
+
+  function fly(now) {
+    const brush = activeOptions({})
+    if (!soundStroke) {
+      soundStroke = { type: 'sound', options: brush, polledAt: now, heardAt: 0, painted: false, recorded: false }
+      soundStroke.stroke = startHandsFree(soundBrush(brush), soundSurface(brush), now)
     }
-    if (now - lastSoundAt < 42) return
-    const mouseStroke = gesture?.type === 'sound' ? gesture : null
-    if (!mouseStroke && (gesture || options.mode !== 'hands-free')) return
-    lastSoundAt = now
-    const brush = mouseStroke?.options || activeOptions({})
-    const pitch = Math.max(0, Math.min(1, options.pitch ?? 0.35))
-    const size = Math.min(86, Math.max(4, brush.size + level * 115))
-    if (!mouseStroke && !soundStroke) {
-      const random = makeRandom(Math.round(now))
-      soundStroke = { options: brush, random, step: 0, end: { x: width / 2, y: height / 2 } }
+    const current = soundStroke
+    current.options = brush
+    current.stroke.recolor(channels(brush.color), Math.max(1, Math.min(3, (brush.sizeIndex ?? 1) + 1)))
+    const sound = heard()
+    if (sound.peak && sound.bin) {
+      // A sound after a pause starts a new undo step.
+      if (current.recorded) { rest(current); current.stroke.prepare() }
+      current.heardAt = now
+    } else if (current.painted && !current.recorded && now - current.heardAt > 400) {
+      rest(current)
+      current.stroke.prepare()
+      current.recorded = true
     }
-    const current = mouseStroke || soundStroke
-    const point = { ...current.end }
-    if (!mouseStroke) {
-      const angle = pitch * 6 + current.step * 0.17
-      point.x = (point.x + Math.cos(angle) * size * 0.8 + width) % width
-      point.y = (point.y + Math.sin(angle) * size * 0.8 + height) % height
-      current.end = point
+    let painted = false
+    for (let turn = 0; turn < 3 && now - current.polledAt >= 1000 / 60 - 1; turn++) {
+      current.polledAt = Math.max(current.polledAt + 1000 / 60, now - 50)
+      painted = current.stroke.poll(sound, current.polledAt, 6) || painted
     }
-    const variant = ['rainbow', 'bubbles', 'confetti'].includes(brush.variant) ? brush.variant : 'wacky'
-    drawBrushDab(preview, point, {
-      ...brush, tool: 'wacky', variant, size, effectIndex: brush.effectIndex % 4,
-    }, null, current.random, current.step++)
+    if (!painted) return
+    current.painted = true
     render()
   }
 
@@ -1059,7 +1098,7 @@ export function createPaint(canvas, hooks = {}) {
       hooks.onError?.(new Error(`Loading the original ${moving ? 'moving paints' : 'spray shapes'}. Try again in a moment.`))
       return
     }
-    if (tool === 'sound' && brush.mode === 'hands-free') return
+    if (isHandsFree(brush)) return
     const image = cachedAsset(brushAsset(brush))
     const dab = brushDab(brush)
 
@@ -1125,8 +1164,10 @@ export function createPaint(canvas, hooks = {}) {
       gesture = { ...common, type: 'native-moving', before: snapshot(), remembered: false }
       movingPaint.begin(point, sprayBundle)
     } else if (tool === 'sound') {
-      gesture = { ...common, type: 'sound', random: makeRandom(Math.round(performance.now())), step: 0 }
-      respondToSound()
+      const stroke = startSoundStroke(soundBrush(brush), soundSurface(brush), nativePoint(point))
+      gesture = { ...common, type: 'sound', stroke, polledAt: performance.now() }
+      holdSound(gesture, performance.now())
+      pollSound()
     } else if (tool === 'bucket') {
       compose(sample, { includeForeground: false })
       const fillAt = makeFillRenderer(sample, pixelFor(point), brush, image)
@@ -1250,7 +1291,7 @@ export function createPaint(canvas, hooks = {}) {
         preview.drawImage(current.piece.canvas, current.piece.bounds.x + dx, current.piece.bounds.y + dy)
       }
     } else if (current.type === 'sound') {
-      respondToSound()
+      current.end = point
     } else if (current.nativeShapes) {
       // The native cyclic shape renderer is throttled by time, not distance;
       // bitmap registration supplies placement without jitter or rotation.
@@ -1307,10 +1348,11 @@ export function createPaint(canvas, hooks = {}) {
     } else if (current.type === 'shape' && current.shape === 'curve' && distance(current.start, current.end) > 1) {
       pendingShape = { ...current, type: 'curve' }
       render()
-    } else if (current.type !== 'sound' || current.step) {
-      commitPreview(current)
-    } else {
+    } else if (current.type === 'sound') {
+      rest(current)
       render()
+    } else {
+      commitPreview(current)
     }
   }
 
@@ -1422,8 +1464,7 @@ export function createPaint(canvas, hooks = {}) {
     options = { ...options, ...next }
     options.variant ||= 'freehand'
     canvas.style.cursor = hooks.cursorFor?.(options) || cursors[toolAliases[options.tool] || options.tool] || 'crosshair'
-    if (options.tool === 'sound' && 'level' in next) respondToSound()
-    if (Object.keys(next).every(key => key === 'level' || key === 'pitch')) return
+    pollSound()
     const brush = activeOptions({})
     paintAudio.prepare(brush)
     if (brush.tool === 'spray') {

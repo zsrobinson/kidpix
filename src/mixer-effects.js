@@ -5,7 +5,7 @@
 const trunc = Math.trunc
 const clamp = value => value < 0 ? 0 : value > 255 ? 255 : value
 
-function toHsv(red, green, blue, out) {
+export function toHsv(red, green, blue, out) {
   const value = Math.max(red, green, blue)
   const range = value - Math.min(red, green, blue)
   const saturation = value ? trunc((range * 255 + (value >> 1)) / value) : 0
@@ -21,7 +21,7 @@ function toHsv(red, green, blue, out) {
 }
 
 // Values past 255 wrap, as they do in the original's bytes.
-function fromHsv(hue, saturation, value, data, at) {
+export function fromHsv(hue, saturation, value, data, at) {
   const low = trunc(((255 - saturation) * value + 127) / 255)
   const part = hue % 60
   const up = trunc((part * (value - low) + 30) / 60) + low

@@ -990,6 +990,15 @@ export function createPaint(canvas, hooks = {}) {
     return true
   }
 
+  // Something drawn over the picture becomes part of it.
+  function flatten(draw) {
+    cancel()
+    updateId++
+    const before = snapshot()
+    draw(art)
+    remember(before, 'flatten')
+  }
+
   function reset() {
     stickerDocument++
     cancel()
@@ -1600,6 +1609,7 @@ export function createPaint(canvas, hooks = {}) {
     undo,
     redo,
     clear,
+    flatten,
     reset,
     cancel,
     copy,

@@ -20,8 +20,9 @@ import { createScene, placedSize } from './scene.js';
 import { createObjectFrame } from './object-frame.js';
 import { attachLibraryDrag } from './library-drag.js';
 import { createAutosave, openDocuments } from './autosave.js';
+import { createPronunciations } from './pronunciations.js';
 import { createDocumentLibrary, keepStorage } from './my-documents.js';
-import { askDocument, createHeading, framePanel, framePill } from './native-dialogs.js';
+import { askDocument, askFlatten, askLetters, askName, askPronunciation, askSoundName, createHeading, framePanel, framePill } from './native-dialogs.js';
 import { createTrayArrows, wrapRow } from './tray-arrows.js';
 import { createSlideRoom, thumbnailOf } from './slide-room.js';
 import { makeId } from './id.js';
@@ -96,17 +97,19 @@ const button = (action, label, x, y, w, h, extra = '') =>
 const applePlatform = /Mac|iP(ad|hone|od)/.test(navigator.platform);
 const menuKeys = {
   new: 'N', open: 'O', save: 'S', 'save-as': '⇧S', print: 'P', undo: 'Z', redo: '⇧Z', 'edit:cut': 'X', 'edit:copy': 'C', 'edit:paste': 'V',
-  enlarge: 'L', preferences: ',', 'slide-new': 'N', 'slide-find': 'O', 'slide-save': 'S', 'slide-save-as': '⇧S', 'slide-print': 'P',
+  'select-text': 'A', enlarge: 'L', preferences: ',', 'help-tags': '/', flipbook: '⇧A', 'save-template': '⇧⌥S', 'slide-load': '⇧O', 'slide-new': 'N', 'slide-find': 'O', 'slide-save': 'S', 'slide-save-as': '⇧S', 'slide-print': 'P',
 };
 const menuKey = action => {
   const key = menuKeys[action];
   if (!key) return '';
-  return ` data-key="${applePlatform ? key.replace(/(⇧?)(.)/, '$1⌘$2') : key.replace(/(⇧?)(.)/, (_, shift, letter) => `Ctrl+${shift && 'Shift+'}${letter}`)}"`;
+  const [, shift, option, letter] = key.match(/(⇧?)(⌥?)(.)/);
+  return ` data-key="${applePlatform ? `${option}${shift}⌘${letter}` : `${shift && 'Shift+'}Ctrl+${option && 'Alt+'}${letter}`}"`;
 };
 const menu = (label, commands, zone) => `<details${zone ? ` data-zone="${zone}"` : ''}><summary>${label}</summary><div>${commands.map(([action, title, only]) => {
   if (action === '-') return `<hr${title ? ` data-zone="${title}"` : ''}>`;
+  if (action === 'recent') return `<button type="button" data-action="recent" data-zone="${only}" aria-expanded="false" aria-controls="recent-pictures">${title}</button><div id="recent-pictures" data-zone="${only}" hidden></div>`;
   const preview = action === 'pencil-preview';
-  return `<button type="button" data-action="${action}"${menuKey(action)}${only ? ` data-zone="${only}"` : ''}${preview ? ` role="switch" aria-checked="${pencilPreview.enabled}" aria-describedby="pencil-preview-help"` : ''}>${preview ? `<span aria-hidden="true" id="pencil-preview-check">${pencilPreview.enabled ? '✓' : '○'}</span> ` : ''}${title}</button>${preview ? '<p id="pencil-preview-help">Temporary browser estimates for supported pen/freehand Pencil only. May shift or do nothing without estimates.</p>' : ''}`;
+  return `<button type="button" data-action="${action}"${menuKey(action)}${only ? ` data-zone="${only}"` : ''}${preview ? ` role="switch" aria-checked="${pencilPreview.enabled}" aria-describedby="pencil-preview-help"` : ''}>${preview ? `<span aria-hidden="true" id="pencil-preview-check">${pencilPreview.enabled ? '✓' : '○'}</span> ` : ''}${title}</button>${preview ? '<p id="pencil-preview-help" class="visually-hidden">Temporary browser estimates for supported pen/freehand Pencil only. May shift or do nothing without estimates.</p>' : ''}`;
 }).join('')}</div></details>`;
 
 app.innerHTML = `
@@ -144,22 +147,25 @@ app.innerHTML = `
         <button id="menu-trigger" type="button" aria-label="Show menus" aria-expanded="false" data-action="menu">▼</button>
         <div id="menu-items" hidden>
           ${menu('File', [
-            ['new', 'New Picture', 'paint'], ['open', 'Open Picture…', 'paint'], ['slide-new', 'New Slide Show', 'slides'], ['slide-find', 'Open Slide Show…', 'slides'],
-            ['ideas', 'Idea Machine…', 'paint'], ['-'],
-            ['save', 'Save', 'paint'], ['save-as', 'Save As…', 'paint'], ['slide-save', 'Save', 'slides'], ['slide-save-as', 'Save As…', 'slides'],
-            ['export', 'Export PNG…', 'paint'], ['stereo', 'Export to 3D…', 'paint'], ['slide-file', 'Save to a File…', 'slides'], ['-'],
+            ['new', 'New', 'paint'], ['open', 'Open…', 'paint'], ['slide-new', 'New', 'slides'], ['slide-find', 'Open…', 'slides'],
+            ['recent', 'Open Recent', 'paint'], ['ideas', 'Idea Machine…', 'paint'], ['-'],
+            ['save', 'Save', 'paint'], ['save-as', 'Save As…', 'paint'], ['save-template', 'Save As Template…', 'paint'], ['slide-save', 'Save', 'slides'], ['slide-save-as', 'Save As…', 'slides'],
+            ['-', 'paint'], ['export', 'Export…', 'paint'], ['stereo', 'Export to 3D…', 'paint'], ['slide-file', 'Save to a File…', 'slides'], ['-'],
             ['print', 'Print…', 'paint'], ['slide-print', 'Print…', 'slides'],
           ])}
           ${menu('Edit', [
-            ['undo', 'Undo'], ['redo', 'Redo'], ['-'], ['edit:cut', 'Cut'], ['edit:copy', 'Copy'], ['edit:paste', 'Paste'],
-            ['-', 'paint'], ['enlarge', 'Enlarge to Fill Canvas', 'paint'], ['clear', 'Erase Picture', 'paint'], ['-', 'slides'], ['slide-delete', 'Delete Slide', 'slides'],
+            ['undo', 'Undo'], ['redo', 'Redo'], ['-'], ['edit:cut', 'Cut'], ['edit:copy', 'Copy'], ['edit:paste', 'Paste'], ['select-text', 'Select All Text', 'paint'],
+            ['-', 'paint'], ['spelling', 'Check Spelling As You Type', 'paint'], ['-', 'paint'], ['enlarge', 'Enlarge to Fill Canvas', 'paint'],
+            ['-', 'slides'], ['slide-delete', 'Delete Slide', 'slides'], ['-'], ['preferences', 'Kid Pix Preferences…'],
           ])}
           ${menu('Import', [
             ['import-background', 'Background…'], ['import-image', 'Graphic…'], ['import-movie', 'Movie File…'], ['record-video', 'Video Narration…'],
             ['-'], ['import-sound', 'Sound…'], ['record-sound', 'Record Sound…'],
           ], 'paint')}
           ${menu('Paint Zone', [
-            ['make-sticker', 'Make Sticker'], ['flipbook', 'Add to Slide Show'], ['-'], ['play', 'Play Picture'], ['path', 'Path Animation Tool'], ['loop-path', 'Loop Path'], ['preview-object', 'Play Object'],
+            ['letters', 'Alphabet Text…'], ['pronounce', 'Say It This Way…'], ['-'],
+            ['flatten:text', 'Flatten Text…'], ['flatten:stickers', 'Flatten Stickers &amp; Animations…'], ['flatten:movies', 'Flatten Movies…'], ['-'],
+            ['make-sticker', 'Make Sticker'], ['-'], ['flipbook', 'Add to Slide Show'],
             ['-'], ['pencil-preview', 'Pencil preview (experimental)'],
           ], 'paint')}
           ${menu('Slide Show', [
@@ -168,7 +174,7 @@ app.innerHTML = `
             ['slide-load', 'Load Picture…'], ['slide-open', 'Edit Picture'], ['slide-blanks', 'Delete Blank Slides'],
           ], 'slides')}
           ${menu('Go', [['slideshow', 'Go to Slide Show', 'paint'], ['paint-zone', 'Go to Paint Zone', 'slides']])}
-          ${menu('Help', [['help', 'Extended Help'], ['help-tags', 'Turn Help Tags Off'], ['-'], ['preferences', 'Kid Pix Preferences…'], ['about', 'About Kid Pix 3D']])}
+          ${menu('Help', [['help', 'Extended Help'], ['help-tags', 'Turn Help Tags Off'], ['-'], ['about', 'About Kid Pix 3D']])}
           <button type="button" data-action="menu-close" aria-label="Close menus">Close</button>
         </div>
       </nav>
@@ -233,7 +239,26 @@ function positionMenu() {
   menuItems.style.top = `${below ? belowTop : Math.floor(aboveBottom - box.height)}px`;
 }
 
+// The pictures saved most lately, folded out under their own menu item.
+async function toggleRecent(open = $('#recent-pictures').hidden) {
+  const list = $('#recent-pictures');
+  list.previousElementSibling.setAttribute('aria-expanded', String(open));
+  list.hidden = !open;
+  if (!open) return;
+  const recent = await savedWork.list('picture').catch(() => []);
+  list.replaceChildren(...recent.slice(0, 8).map(entry => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.dataset.action = `recent:${entry.id}`;
+    item.textContent = entry.title;
+    return item;
+  }));
+  if (!recent.length) list.textContent = 'No saved pictures yet';
+  positionMenu();
+}
+
 function setMenuOpen(open) {
+  if (!open) toggleRecent(false);
   if (open) {
     menuItems.hidden = false;
     if (menuItems.classList.contains('unscaled-menu')) menuItems.showPopover();
@@ -360,7 +385,22 @@ function showPicker(heading, items, onChoose) {
     control.title = item.name;
     control.append(caption);
     control.onclick = () => { dialog.close(); Promise.resolve(onChoose(item)).catch(() => showStatus('Could not open that item.')); };
-    body.lastElementChild.append(control);
+    if (!item.onRemove) { body.lastElementChild.append(control); continue; }
+    const tile = document.createElement('div');
+    tile.className = 'removable-tile';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.title = `Delete ${item.name}`;
+    remove.setAttribute('aria-label', remove.title);
+    remove.onclick = () => {
+      if (remove.dataset.sure) { tile.remove(); item.onRemove(); return; }
+      remove.dataset.sure = 'true';
+      remove.textContent = 'Delete?';
+      remove.addEventListener('blur', () => { delete remove.dataset.sure; remove.textContent = '×'; }, { once: true });
+    };
+    tile.append(control, remove);
+    body.lastElementChild.append(tile);
   }
   if (!dialog.open) { nativeRollovers?.cancel(); dialog.showModal(); }
 }
@@ -434,7 +474,7 @@ const paint = createPaint(canvas, {
   }),
   onChange({ kind, paperSource }) {
     syncPaperSelection(paperSource);
-    if (!['undo', 'redo', 'reset', 'restore'].includes(kind)) remember({ kind: 'paint' });
+    if (!['undo', 'redo', 'reset', 'restore', 'flatten'].includes(kind)) remember({ kind: 'paint' });
     drawForeground();
   },
   onSample(color) {
@@ -493,6 +533,9 @@ function history(direction, fromFace = false) {
     state.sound = direction === 'undo' ? entry.sound : null;
     state.narration = direction === 'undo' ? entry.narration : null;
     state.backdrop = direction === 'undo' ? entry.backdrop : null;
+  } else if (entry.kind === 'flatten') {
+    paint[direction]();
+    scene.restore(entry[direction === 'undo' ? 'before' : 'after'], { history: true });
   } else if (entry.kind === 'background') {
     paint[direction]();
     state.backdrop = entry[direction === 'undo' ? 'before' : 'after'];
@@ -595,7 +638,7 @@ function syncTool() {
   };
   if (group === 'draw') Object.assign(next, { tool, variant: state.drawStyle });
   if (group === 'paint') Object.assign(next, {
-    tool, variant: effect?.toLowerCase() || 'realistic',
+    tool, variant: effect?.toLowerCase() || 'realistic', brushText: state.letters,
     mode: tool === 'brush' ? state.alt ? 'wacky' : 'realistic'
       : tool === 'spray' ? state.alt ? 'moving' : 'shapes' : state.alt ? 'hands-free' : 'mouse',
   });
@@ -676,9 +719,10 @@ guardStepperInput($('#tray-buttons'), {
 });
 const textRange = createTextRangeKeeper($('#objects'));
 let syncingRead = false;
+const pronunciations = createPronunciations();
 const speech = createSpeechCoordinator(window.speechSynthesis, window.SpeechSynthesisUtterance, () => {
   if (!syncingRead) updateActionMotion();
-});
+}, text => pronunciations.apply(text));
 function readPayload() { return textRange.payload(scene.textReadTarget); }
 function readState() {
   const payload = readPayload();
@@ -1762,6 +1806,10 @@ function syncPreferences() {
   soundEngine().muted = !preferences.values.toolSounds;
   help.wait();
   $('#menu-items [data-action="help-tags"]').textContent = `Turn Help Tags ${preferences.values.helpTags ? 'Off' : 'On'}`;
+  scene.spelling = preferences.values.spelling;
+  const spelling = $('#menu-items [data-action="spelling"]');
+  spelling.setAttribute('role', 'menuitemcheckbox');
+  spelling.setAttribute('aria-checked', String(preferences.values.spelling));
 }
 syncPreferences();
 
@@ -1790,6 +1838,44 @@ async function savePicture({ as = false } = {}) {
   unsaved = false;
   autosave.touch('picture');
   showStatus(`${name} is saved in My Pictures.`);
+}
+
+const flattenNames = { text: 'text box', stickers: 'sticker or animation', movies: 'movie' };
+async function flattenObjects(group) {
+  scene.flushText();
+  if (!scene.flattenable(group, 'all').length) { showStatus(`There is no ${flattenNames[group]} to flatten.`); return; }
+  const which = await askFlatten();
+  if (!which) return;
+  const ids = scene.flattenable(group, which);
+  if (!ids.length) { showStatus(`Select a ${flattenNames[group]} first.`); return; }
+  const valid = await prepareRaster();
+  if (!valid()) return;
+  let before;
+  paint.flatten(context => { before = scene.flatten(ids, context); });
+  remember({ kind: 'flatten', before, after: scene.snapshot() });
+  drawForeground();
+}
+
+// Templates join the Idea Machine and always open as a new picture.
+async function saveTemplate() {
+  const name = await askName('Save As Template', title.value || 'My Template');
+  if (!name) return;
+  const existing = (await savedWork.list('template')).find(entry => entry.title === name);
+  const write = () => rasterCommand(async () => {
+    const preview = createComposite().toDataURL(), picture = { ...project(), title: name };
+    await savedWork.save({ id: existing?.id ?? null, kind: 'template', title: name, preview: await thumbnailOf(preview), data: { preview, picture } });
+    keepStorage();
+    showStatus(`${name} is in the Idea Machine.`);
+  });
+  if (existing) showDialog('Replace Template', `You already have a template named "${name}". Do you want to replace it?`, [['Cancel'], ['Replace', write]]);
+  else write();
+}
+
+async function openSaved(id) {
+  const saved = await savedWork.read(id);
+  if (!saved) { showStatus('Could not open that picture.'); return; }
+  await restoreProject(saved.picture);
+  pictureId = id;
 }
 
 function puffAway() {
@@ -1821,7 +1907,7 @@ function doEdit(command) {
 
 const saveFailed = error => showStatus(`Could not save the picture: ${error?.message || 'there is no space left'}.`, 5000);
 // Menus and shortcuts mean the zone on screen.
-const slideActions = { undo: 'slide-undo', redo: 'slide-redo', new: 'slide-new', open: 'slide-find', save: 'slide-save', print: 'slide-print',
+const slideActions = { undo: 'slide-undo', redo: 'slide-redo', new: 'slide-new', open: 'slide-find', save: 'slide-save', 'save-as': 'slide-save-as', print: 'slide-print',
   'edit:cut': 'slide-cut', 'edit:copy': 'slide-copy', 'edit:paste': 'slide-paste' };
 // Asks what the original asks before a picture is replaced.
 function saveFirst(before, next) {
@@ -1875,21 +1961,29 @@ const commands = {
       }]]);
       return;
     }
-    const saved = await savedWork.read(answer.entry.id);
-    if (!saved) { showStatus('Could not open that picture.'); return; }
-    await restoreProject(saved.picture);
-    pictureId = answer.entry.id;
+    await openSaved(answer.entry.id);
   }),
+  'save-template': () => saveTemplate().catch(saveFailed),
   ideas: () => saveFirst('opening an Idea Machine picture', async () => {
     const generation = pictureGeneration;
     try {
       const response = await fetch(original('ideas/index.json'));
       if (!response.ok) throw new Error();
       const ideas = await response.json();
+      const templates = await savedWork.list('template').catch(() => []);
       if (generation !== pictureGeneration || firehose.busy) return;
-      showPicker('Idea Machine', ideas.map(idea => ({
+      showPicker('Idea Machine', [...templates.map(entry => ({
+        name: entry.title, thumbnail: entry.preview, template: entry.id, onRemove: () => savedWork.remove(entry.id),
+      })), ...ideas.map(idea => ({
         ...idea, image: original(`ideas/${idea.image}`), thumbnail: original(`ideas/${idea.thumbnail}`),
-      })), async idea => {
+      }))], async idea => {
+        if (idea.template) {
+          const saved = await savedWork.read(idea.template);
+          if (!saved) throw new Error('Missing template');
+          await restoreProject(saved.picture);
+          unsaved = true;
+          return;
+        }
         freshPicture();
         title.value = idea.name;
         if (!await paint.setBackground(idea.image) || generation !== pictureGeneration) return;
@@ -1899,8 +1993,11 @@ const commands = {
   }),
   // Its size and place are the original's: small, in the lower left.
   'record-video': () => recordMedia('video', media => applyAsset({ ...media, recorded: true }, { x: 230, y: 369 })),
-  'record-sound': () => recordMedia('audio', media => {
-    const item = { ...media, id: makeId(), personal: true };
+  'record-sound': () => recordMedia('audio', async media => {
+    const count = (importedAssets.get('sounds')?.length ?? 0) + 1;
+    const name = await askSoundName(`My Sound ${count}`);
+    if (!name) return;
+    const item = { ...media, name, id: makeId(), personal: true };
     const entries = importedAssets.get('sounds') ?? [];
     entries.push(item);
     importedAssets.set('sounds', entries);
@@ -1935,6 +2032,20 @@ const commands = {
     if (!entries.length) state.category = 0;
     showLibrary();
   },
+  letters: async () => {
+    const answer = await askLetters(state.letters ?? '');
+    if (answer) { state.letters = answer.text; syncTool(); }
+  },
+  pronounce: () => askPronunciation({
+    say(text) {
+      if (!text.trim()) return;
+      speech.retire();
+      speech.submit('Pronounce', [{ text, voiceURI: state.voice || '', exact: true }]);
+    },
+    teach: (word, sound) => pronunciations.teach(word, sound),
+  }).then(() => speech.retire('Pronounce')),
+  'select-text': () => { scene.selectAllText(); },
+  spelling: () => preferences.set({ spelling: !preferences.values.spelling }),
   export: () => rasterCommand(() => savePng(`${title.value || 'Kid Pix'}.png`, createComposite())),
   print: () => rasterCommand(() => window.print()),
   stereo: exportStereo,
@@ -2067,6 +2178,8 @@ async function activate(action) {
   if (firehose?.busy) { nativeToolTabMotion?.completeActivation(); nativeCommandMotion?.cancel(); return; }
   const [id, value] = action.split(':');
   const group = state.tray;
+  if (id === 'flatten') { flattenObjects(value).catch(error => showStatus(`Could not flatten that: ${error.message}`)); return; }
+  if (id === 'recent') { saveFirst('opening another one', () => openSaved(value).catch(() => showStatus('Could not open that picture.'))); return; }
   if (id === 'tray') { if (!nativeLibraryMotion?.ownsCue(action) && !nativeToolTabMotion?.ownsCue(action)) playUiSound(libKeys.has(value) && value !== 'stamp' ? 1000 : 1002); stopMicrophone(); selectTray(value); if (value === 'paint' && state.tools.paint === 'sound') enableMicrophone(); nativeToolTabMotion?.completeActivation(); }
   else if (id === 'tool') {
     if (value === 'spray') paint.resetNativeSpray();
@@ -2151,9 +2264,8 @@ app.addEventListener('click', event => {
   }
   const control = event.target.closest('[data-action]');
   if (control) {
-    if (control.closest('#menu-items')) {
-      setMenuOpen(false);
-    }
+    if (control.dataset.action === 'recent') { toggleRecent(); return; }
+    if (control.closest('#menu-items')) setMenuOpen(false);
     if (control.dataset.action === 'clear' && control.closest('#hit-layer')) firehose.play();
     else activate(control.dataset.action);
   } else if (!event.target.closest('#palette')) openPalette(false);
@@ -2257,6 +2369,14 @@ app.addEventListener('pointerdown', event => {
   if (paperOpen && !event.target.closest('#paper-picker, [data-action="paper"]')) openPaper(false);
 }, { capture: true });
 canvas.addEventListener('pointerleave', () => { if (state.pickColor) drawSwatch(state.color); });
+// These still work while a text box or the title has the keys.
+const typingShortcuts = new Set(['s', 'o', 'n', 'p', 'l', ',', '/']);
+function shortcutFor(event) {
+  const key = event.code === 'KeyS' ? 's' : event.key.toLowerCase();
+  if (event.shiftKey) return { z: 'redo', s: event.altKey ? 'save-template' : 'save-as', a: 'flipbook', o: slideRoom.open ? 'slide-load' : null }[key];
+  return { z: 'undo', y: 'redo', s: 'save', o: 'open', n: 'new', p: 'print', l: 'enlarge', a: 'select-text', ',': 'preferences', '/': 'help-tags',
+    c: 'edit:copy', x: 'edit:cut', v: 'edit:paste' }[key];
+}
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     if (state.pickColor) {
@@ -2275,7 +2395,9 @@ document.addEventListener('keydown', event => {
     showStatus('');
     return;
   }
-  if (event.target.matches('input,textarea,select') || event.target.isContentEditable || document.querySelector('dialog[open]')) return;
+  if (document.querySelector('dialog[open]')) return;
+  const typing = event.target.matches('input,textarea,select') || event.target.isContentEditable;
+  if (typing && !((event.metaKey || event.ctrlKey) && typingShortcuts.has(event.key.toLowerCase()))) return;
   if (slideRoom.keydown(event)) return;
   if (['Enter', 'Return'].includes(event.key) && libKeys.has(state.tray) && state.tray !== 'stamp' && !event.target.closest('button') && state.selectedAsset) {
     event.preventDefault();
@@ -2288,11 +2410,10 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     scene.nudge(...arrow);
   } else if (event.metaKey || event.ctrlKey) {
-    const key = event.key.toLowerCase();
-    const shortcuts = { z: event.shiftKey ? 'redo' : 'undo', y: 'redo', s: 'save', o: 'open', n: 'new', p: 'print', l: 'enlarge', ',': 'preferences', c: 'edit:copy', x: 'edit:cut', v: 'edit:paste' };
-    if (shortcuts[key]) {
+    const command = shortcutFor(event);
+    if (command) {
       event.preventDefault();
-      activate(shortcuts[key]);
+      activate(command);
     }
   } else if (['grab', 'path'].includes(scene.mode) && scene.hasSelection()) {
     if (['Delete', 'Backspace'].includes(event.key)) {

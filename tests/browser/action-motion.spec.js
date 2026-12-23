@@ -24,27 +24,19 @@ async function textObject(page, text = 'Action text') {
   await page.locator('.object-text').fill(text);
 }
 
-test('native Grab keeps path actions in the menu without floating over the studio', async ({ page }) => {
+test('Grab keeps path controls on the selected object, not in the tray or menus', async ({ page }) => {
   await textObject(page, 'Path target');
   await start(page, 'grab');
   await expect(page.locator('#tray-buttons .path-controls')).toHaveCount(0);
-  await page.locator('#menu-trigger').click();
-  await page.locator('#menu-items summary').filter({ hasText: 'Paint Zone' }).click();
-  for (const action of ['path', 'loop-path', 'preview-object']) {
-    await expect(page.locator(`#menu-items [data-action="${action}"]`)).toBeVisible();
-  }
-  await page.locator('#menu-items [data-action="path"]').click();
+  await expect(page.locator('#menu-items [data-action="path"]')).toHaveCount(0);
+  const control = name => page.locator(`#object-frame [data-object-control="${name}"]`);
+  await expect(control('loop')).toBeDisabled();
+  await control('path').click();
   const bounds = await page.locator('#paper-canvas').boundingBox();
   await page.mouse.move(bounds.x + 150, bounds.y + 140); await page.mouse.down();
   await page.mouse.move(bounds.x + 280, bounds.y + 210, { steps: 5 }); await page.mouse.up();
-  await page.locator('#menu-trigger').click();
-  await page.locator('#menu-items summary').filter({ hasText: 'Paint Zone' }).click();
-  await page.locator('#menu-items [data-action="loop-path"]').click();
-  await expect(page.locator('#status')).toContainText('Loop Path on');
-  await page.locator('#menu-trigger').click();
-  await page.locator('#menu-items summary').filter({ hasText: 'Paint Zone' }).click();
-  await page.locator('#menu-items [data-action="preview-object"]').click();
-  await expect(page.locator('#status')).toContainText('Select an animation or movie first.');
+  await control('loop').click();
+  await expect(control('loop')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('Grab navigation owns exactly the source-authorized column', async ({ page }) => {

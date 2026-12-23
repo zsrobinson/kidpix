@@ -14,10 +14,11 @@
 .pack-dialog:focus { outline: 0; }
 .pack-dialog::backdrop { background: none; }
 .pack-stage { position: absolute; left: 0; top: 0; width: 1024px; height: 768px; pointer-events: none; }
-.pack-stage :is(button, input, .pack-list, .pack-panel) { pointer-events: auto; }
+.pack-stage :is(button, input, textarea, .pack-list, .pack-panel) { pointer-events: auto; }
 .pack-input { position: absolute; padding: 0 6px; border: 0; background: none; color: #111; font: 16px Helvetica, Arial, sans-serif; text-align: center; -webkit-user-select: text; user-select: text; }
 .pack-input:focus { outline: 0; }
-.pack-name-field { text-align: left; }
+.pack-name-field, .pack-letters { text-align: left; }
+.pack-letters { box-sizing: border-box; padding: 6px 8px; resize: none; }
 .pack-text { position: absolute; }
 .pack-name { display: grid; place-items: center; color: #1e3a70; font: 14px 'Lucida Grande', 'Lucida Sans Unicode', Verdana, sans-serif; }
 .pack-list { position: absolute; }

@@ -164,7 +164,7 @@ for (const termination of ['lostpointercapture', 'blur', 'pagehide', 'hidden']) 
     await page.getByRole('button', {name:'Stickers',exact:true}).click();
     await page.locator('#library-tray [data-asset]').first().dblclick();
     await expect(page.locator('#objects .scene-object')).toHaveCount(1);
-    await page.evaluate(() => document.querySelector('[data-action="path"]').click());
+    await page.evaluate(() => document.querySelector('[data-object-control="path"]').click());
     const cleaned = await page.evaluate(termination => {
       const c=document.querySelector('#paper-canvas'); c.setPointerCapture=()=>{};
       const b=c.getBoundingClientRect();
@@ -265,7 +265,7 @@ for (const termination of ['blur','Escape']) test(`recorded path releases its ac
   await page.goto('/'); await expect(page.locator('#paint-chrome')).toHaveClass(/native/);
   await page.getByRole('button',{name:'Stickers',exact:true}).click();
   await page.locator('#library-tray [data-asset]').first().dblclick();
-  await page.locator('[data-action="path"]').evaluate(button=>button.click());
+  await page.locator('[data-object-control="path"]').evaluate(button=>button.click());
   const canvas=page.locator('#paper-canvas'),box=await canvas.boundingBox();
   await page.evaluate(()=>window.addEventListener('pointerdown',event=>{window.recordedPathPointer=event.pointerId;},{capture:true,once:true}));
   await page.mouse.move(box.x+100,box.y+100);await page.mouse.down();await page.mouse.move(box.x+160,box.y+120);

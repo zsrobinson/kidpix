@@ -8,7 +8,7 @@ for (const shortcut of ['Control+x', 'Control+z', 'Delete', 'Control+v']) {
     await page.getByRole('button', { name: 'Stickers', exact: true }).click();
     await page.locator('#library-tray [data-asset]').first().dblclick();
     if (shortcut === 'Control+v') await page.keyboard.press('Control+c');
-    await page.locator('[data-action="path"]').evaluate(button => button.click());
+    await page.locator('[data-object-control="path"]').evaluate(button => button.click());
     const canvas = page.locator('#paper-canvas'), box = await canvas.boundingBox();
     await page.evaluate(() => window.addEventListener('pointerdown', event => { window.pathPointer = event.pointerId; }, { capture: true, once: true }));
     await page.mouse.move(box.x + 100, box.y + 100); await page.mouse.down();

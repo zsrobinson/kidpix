@@ -326,6 +326,57 @@ export async function askName(title, value, { maxLength = 55 } = {}) {
   });
 }
 
+// Text, stickers and animations, or movies become part of the picture itself.
+export function askFlatten() {
+  return openArt('flatten', 8000, 'What should be flattened?', ui => {
+    ui.button(CANCEL, 'Cancel', () => ui.close(null));
+    const selected = ui.button(1600, 'Selected', () => ui.close('selected'));
+    ui.button(1601, 'All', () => ui.close('all'));
+    selected.element.setAttribute('autofocus', '');
+    return () => ui.close('selected');
+  });
+}
+
+export function askLetters(value) {
+  return openArt('alphabet-text', 8200, 'Alphabet Text', ui => {
+    const field = make('textarea', 'pack-input pack-letters');
+    Object.assign(field, { value, maxLength: 255, spellcheck: false, ariaLabel: 'Letters for the Letters brush' });
+    field.style.cssText = rectStyle([365, 316, 317, 58]);
+    field.setAttribute('autofocus', '');
+    ui.stage.append(field);
+    return withButtons(ui, () => ui.close({ text: field.value }));
+  });
+}
+
+// Stays open while words are taught; `say` speaks and `teach` remembers.
+export function askPronunciation({ say, teach }) {
+  return openArt('pronounce', 6500, 'Say It This Way', ui => {
+    const word = ui.input([275, 339, 209, 24], { maxLength: 60, ariaLabel: 'Original word' });
+    const sound = ui.input([275, 444, 209, 24], { maxLength: 60, ariaLabel: 'Pronounce as' });
+    word.setAttribute('autofocus', '');
+    ui.button(1802, 'Original', () => say(word.value));
+    ui.button(1803, 'Pronounce', () => say(sound.value));
+    const enter = () => {
+      if (!word.value.trim()) { word.focus(); return; }
+      teach(word.value, sound.value);
+      word.value = sound.value = '';
+      word.focus();
+    };
+    ui.button(1801, 'Enter', enter);
+    ui.button(CANCEL, 'Done', () => ui.close(null));
+    return enter;
+  });
+}
+
+export function askSoundName(value) {
+  return openArt('sound-name', 7200, 'Give your sound a name', ui => {
+    ui.actor([7210]).show(7210);
+    const field = ui.input([308, 278, 240, 24], { value, maxLength: 55, ariaLabel: 'Sound name' });
+    field.setAttribute('autofocus', '');
+    return withButtons(ui, () => { const name = field.value.trim(); if (name) ui.close(name); else field.focus(); });
+  });
+}
+
 const art = name => original(`ui/packs/${name}.webp`);
 export const framePanel = element => frameElement(element, art('panel'), 110, 100);
 export const framePill = element => frameElement(element, art('pill'), 24);

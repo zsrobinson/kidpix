@@ -22,7 +22,7 @@ test('fresh default, keyboard and assistive once-only toggle and reload persiste
   await expect(page.locator('#menu-items')).toBeHidden();
   await expect(choice(page)).toHaveAttribute('aria-checked', 'false');
   await menu(page);
-  await expect(page.locator('#pencil-preview-help')).toBeVisible();
+  await expect(choice(page)).toHaveAccessibleDescription(/Temporary browser estimates/);
   await choice(page).focus(); await page.keyboard.press('Space');
   await expect(choice(page)).toHaveAttribute('aria-checked', 'true');
   await page.reload(); await expect(choice(page)).toHaveAttribute('aria-checked', 'true');

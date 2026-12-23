@@ -98,6 +98,7 @@ export function createScene(root, surface, onChange) {
   const previews = new Map();
   let api = null;
   let readRevision = 0, readIdentity;
+  let spelling = true;
   let live = null;
   const showFrame = () => api?.onFrame?.();
   const notify = () => { sceneRevision++; root.dispatchEvent(new Event('scenechange')); showFrame(); };
@@ -243,7 +244,7 @@ export function createScene(root, surface, onChange) {
     if (mode !== 'text' || playing) return node;
     text.contentEditable = 'plaintext-only';
     text.setAttribute('aria-label', 'Picture text');
-    text.spellcheck = true;
+    text.spellcheck = spelling;
     text.addEventListener('focus', () => {
       before ??= snapshot();
       navigationRevision++;
@@ -605,6 +606,10 @@ export function createScene(root, surface, onChange) {
       changed(prior);
     },
     // Stops on the next or previous frame of an animation or movie.
+    set spelling(value) {
+      spelling = value;
+      for (const text of root.querySelectorAll('.object-text')) text.spellcheck = value;
+    },
     async stepFrame(direction) {
       const object = current();
       if (!object) return;
@@ -985,10 +990,32 @@ export function createScene(root, surface, onChange) {
       return new Map(entries);
     },
     assertFontsReady() { assertTextFontsReady(objects); },
-    draw(context, rightEye = null) {
+    // Text; stickers and animations; or movies: the selected one, or them all.
+    flattenable(group, which) {
+      const kind = { text: 'text', stickers: 'image', movies: 'video' }[group];
+      return objects.filter(object => object.kind === kind && (which === 'all' || object.id === selected)).map(object => object.id);
+    },
+    // Draws those objects and lets go of them. Returns the page as it was.
+    flatten(ids, context) {
+      flushText();
+      const prior = snapshot();
+      api.draw(context, null, ids);
+      objects = objects.filter(object => !ids.includes(object.id));
+      if (ids.includes(selected)) selected = null;
+      navigationRevision++;
+      render();
+      return prior;
+    },
+    selectAllText() {
+      const object = current();
+      if (object?.kind !== 'text' || mode !== 'text') return false;
+      return selectionAt(object.id, { anchor: 0, focus: object.text.length });
+    },
+    draw(context, rightEye = null, only = null) {
       assertTextFontsReady(objects);
       for (const node of root.children) {
         const saved = objects.find(item => item.id === node.dataset.object);
+        if (only && !only.includes(saved?.id)) continue;
         const object = { ...saved, x: parseFloat(node.style.left), y: parseFloat(node.style.top) };
         if (object.kind === 'text') {
           context.save();

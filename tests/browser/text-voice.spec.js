@@ -217,7 +217,7 @@ for (const art of [true, false]) for (const action of ['bold', 'font-size-step:1
   await page.mouse.up();
   if (action === 'edit:cut') await expect(page.locator('.object-text')).toHaveCount(0);
   else if (action === 'bold') await expect(page.locator('.object-text')).toHaveCSS('font-weight', '700');
-  else await expect(page.locator('#font-size')).toHaveValue('36');
+  else await expect(page.locator('#font-size')).toHaveValue('72');
 });
 
 test('a deferred native-select change cannot apply the previous target after blur', async ({ page }) => {

@@ -62,6 +62,8 @@ async function pixels(page,name) {
 }
 async function fixture(page,count=3,mockAudio=true) {
   await page.routeWebSocket(/ws:\/\/[^/]+/, socket=>socket.close());
+  // A help tag would cover the arrows being compared.
+  await page.addInitScript(()=>localStorage.setItem('kidpix.preferences','{"helpTags":false}'));
   if(mockAudio) await page.addInitScript(()=>{window.categoryAudio=[];window.Audio=class extends EventTarget {constructor(src){super();this.ended=true;this.src=src;}play(){window.categoryAudio.push(this.src);return Promise.resolve();}pause(){}};});
   await page.route('**/original/catalog.json*',async route=>{
     const response=await route.fetch(),catalog=await response.json();

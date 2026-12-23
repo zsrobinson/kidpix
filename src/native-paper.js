@@ -68,11 +68,16 @@ export function createNativePaperPicker({ manifest, control, layer, staticSprite
     const draw = result.getContext('2d');
     draw.drawImage(metal, 0, 0);
     // Smooth paper leaves the metal as it is.
-    if (path !== manifest.sprites[String(manifest.textureSprites[0])].image) {
-      draw.globalCompositeOperation = 'multiply';
-      draw.globalAlpha = .8;
-      draw.drawImage(texture, 0, 0);
+    if (path === manifest.sprites[String(manifest.textureSprites[0])].image) return result;
+    const canister = draw.getImageData(0, 0, metal.width, metal.height);
+    draw.clearRect(0, 0, metal.width, metal.height);
+    draw.drawImage(texture, 0, 0);
+    const print = draw.getImageData(0, 0, metal.width, metal.height).data;
+    for (let i = 0; i < print.length; i += 4) {
+      const strength = print[i + 3] / 255 * .8;
+      for (let c = i; c < i + 3; c++) canister.data[c] *= 1 - strength + strength * print[c] / 255;
     }
+    draw.putImageData(canister, 0, 0);
     return result;
   };
   playSound ??= sound => {

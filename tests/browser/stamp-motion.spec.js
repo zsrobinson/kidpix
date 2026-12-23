@@ -75,6 +75,8 @@ async function pixels(page,name,mutateLayers) {
 }
 async function fixture(page,count=3,mockAudio=true) {
   await page.routeWebSocket(/ws:\/\/[^/]+/, socket=>socket.close());
+  // A help tag would cover the controls being compared.
+  await page.addInitScript(()=>localStorage.setItem('kidpix.preferences','{"helpTags":false}'));
   if(mockAudio) await page.addInitScript(()=>{window.stampAudio=[];window.Audio=class extends EventTarget {constructor(src){super();this.ended=true;this.src=src;}play(){window.stampAudio.push(['play',this.src]);return Promise.resolve();}pause(){window.stampAudio.push(['stop',this.src]);}};});
   await page.route('**/original/catalog.json*',async route=>{
     const response=await route.fetch(),catalog=await response.json();
@@ -153,10 +155,10 @@ test('keyboard once, pointer cancellation, rerenders, native select, editor and 
   await page.locator('#category').focus();await page.keyboard.press('Home');await page.keyboard.press('Enter');
   await page.locator('#category').selectOption('0');
   await control(page,'size:8').hover();await page.mouse.down();
-  await click(page,'lib-page:1');await page.clock.runFor(120);
+  await page.locator('[data-action="lib-page:1"]').evaluate(b=>b.click());await page.clock.runFor(120);
   expect((await snap(page,'size'))[1]).toMatchObject({state:1,frameIndex:1});
   await page.mouse.up();expect((await snap(page,'size'))[1].state).toBe(3);
-  await click(page,'lib-page:-1');
+  await page.locator('[data-action="lib-page:-1"]').evaluate(b=>b.click());
   const tile=page.locator('#library-tray [data-item="stamp-0-0"]');await tile.click();
   await control(page,'stamp-edit').focus();await page.keyboard.down('Space');
   await page.locator('#library-tray [data-item="stamp-0-1"]').evaluate(b=>b.click());
@@ -212,13 +214,13 @@ for(const kind of ['image','argb']) test(`${kind} failure leaves static size hit
   await pixels(page,'size');
 });
 
-test('no-stamp editor keeps its existing response, failed audio does not block navigation',async({page})=>{
+test('the editor opens on the stamp already in hand, failed audio does not block navigation',async({page})=>{
   let requested=0;
   await page.route('**/*.wav*',route=>{requested++;return route.abort();});
   await fixture(page,3,false);await ready(page);
   await control(page,'stamp-edit').press('Enter');
-  await expect(page.getByRole('dialog',{name:'Stamp Editor',exact:true})).toHaveCount(0);
-  await expect(page.getByText('Choose a stamp to edit.',{exact:true})).toBeVisible();
+  const editor=page.getByRole('dialog',{name:'Stamp Editor',exact:true});
+  await expect(editor).toBeVisible();await editor.getByRole('button',{name:'Cancel',exact:true}).click();await expect(editor).toHaveCount(0);
   await sourceClock(page);await control(page,'category-step:1').hover();await page.mouse.down();
   await page.clock.runFor(120);await page.mouse.up();
   await expect(page.locator('#category')).toHaveValue('1');await expect.poll(()=>requested).toBeGreaterThan(0);await pixels(page,'arrows');

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { setTitle } from './title.js';
 
 const zone = (page, action) => page.locator(`#slides [data-action="${action}"]`);
 const paint = (page, name) => page.getByRole('button', { name, exact: true });
@@ -17,7 +18,7 @@ async function stroke(page, y) {
 async function show(page, names) {
   await start(page);
   for (const [index, name] of names.entries()) {
-    await page.locator('#picture-title').fill(name);
+    await setTitle(page, name);
     await stroke(page, 160 + index * 60);
     await paint(page, 'Add Picture to Slide Show').click();
     await expect(status(page)).toContainText(`slide ${index + 1}`);
@@ -148,8 +149,8 @@ test('double-clicking a slide edits it, and Save returns the change to its place
 test('a picture saved in the Paint Zone loads into a chosen slide', async ({ page }) => {
   await start(page);
   await stroke(page, 200);
-  await page.locator('#picture-title').fill('Tractor');
   await page.locator('#hit-layer [data-action="save"]').click();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Tractor');
   await page.locator('#dialog-actions').getByRole('button', { name: 'Save Picture', exact: true }).click();
   await expect(status(page)).toContainText('Tractor is saved');
   await paint(page, 'Go to Slide Show').click();

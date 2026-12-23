@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { setTitle } from './title.js';
 test.use({hasTouch:true});
 const b=(p,n)=>p.locator(`#hit-layer [data-action="${n}"]`);
 for(const held of ['save','stereo'])for(const input of ['pointer','Space'])for(const semantic of ['print','help'])for(const competing of [false,true])test(`pending ${held} ${input} retained across semantic ${semantic}, competing touch ${competing}`,async({page})=>{
@@ -31,7 +32,7 @@ for(const held of ['save','stereo'])for(const input of ['pointer','Space'])for(c
  await page.addInitScript(()=>{window.calls=[];window.print=()=>{};document.addEventListener('click',e=>{const action=e.target.closest('#hit-layer [data-action]')?.dataset.action;if(action)calls.push(action);});});
  try{
   await page.goto('/',{waitUntil:'domcontentloaded'});await expect(page.locator('[data-native-command-motion="help"]')).toBeVisible();
-  await page.locator('#picture-title').fill('Changed');
+  await setTitle(page,'Changed');
   if(input==='Space'){await b(page,held).focus();await page.keyboard.down(' ');}else{await b(page,held).hover();await page.mouse.down();}
   const action=semantic==='same'?held:'new';await b(page,action).evaluate(b=>b.click());
   if(input==='Space')await page.keyboard.up(' ');else await page.mouse.up();

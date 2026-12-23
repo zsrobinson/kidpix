@@ -954,7 +954,8 @@ export function createScene(root, surface, onChange) {
         add(copy);
       } else if (object) {
         const index = objects.indexOf(object);
-        if (command === 'copy' || command === 'cut') clipboard = structuredClone(object);
+        // A cut movie is only removed; the Clipboard keeps what it had.
+        if (command === 'copy' || command === 'cut' && object.kind !== 'video') clipboard = structuredClone(object);
         if (command === 'delete' || command === 'cut') {
           objects.splice(index, 1);
           selected = null;

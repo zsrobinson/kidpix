@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { setTitle } from './title.js';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const ink = page => page.locator('#paper-canvas').evaluate(canvas => canvas.toDataURL());
@@ -44,7 +45,7 @@ test('a drawing, its words and its title come back after a reload', async ({ pag
   const box = await page.locator('#paper-canvas').boundingBox();
   await page.mouse.click(box.x + 200, box.y + 300);
   await text(page).fill('Still here');
-  await title(page).fill('Rocket');
+  await setTitle(page, 'Rocket');
   await expect.poll(() => saved(page)).toEqual({ title: 'Rocket', objects: 1 });
   await page.waitForTimeout(1000);
   await open(page);
@@ -67,7 +68,7 @@ test('undo is saved as the picture now looks', async ({ page }) => {
   await stroke(page);
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => ink(page)).toBe(blank);
-  await title(page).fill('Undone');
+  await setTitle(page, 'Undone');
   await expect.poll(() => saved(page)).toEqual({ title: 'Undone', objects: 0 });
   await open(page);
   await expect(title(page)).toHaveValue('Undone');

@@ -18,8 +18,8 @@ for(const contact of ['pointer','Space'])test(`held fallback ${contact} keeps no
 });
 test('decode failure leaves usable static art and reentry retries',async({page})=>{
  await page.route('**/button-animations/1124-1.png*',r=>r.abort());await page.goto('/');
- const b=page.locator('#hit-layer [data-action="stereo"]');await b.click();
- await expect(page.locator('[data-native-part="export"]')).toBeVisible();await expect(page.locator('#status')).toContainText('Choose a 3D background');
+ const b=page.locator('#hit-layer [data-action="stereo"]'),saved=page.waitForEvent('download');await b.click();
+ await expect(page.locator('[data-native-part="export"]')).toBeVisible();await saved;
  await page.unroute('**/button-animations/1124-1.png*');await page.mouse.move(500,400);await b.hover();await expect(page.locator('[data-native-rollover="export"]')).toBeVisible();await page.mouse.move(500,400);await expect(page.locator('[data-native-command-motion="export"]')).toBeVisible();
 });
 test.describe('touch compatibility',()=>{

@@ -130,7 +130,7 @@ app.innerHTML = `
           <div id="object-frame" hidden></div>
         </div>
         <output id="slide-count" aria-label="Current slide and number of slides"></output>
-        <input id="picture-title" aria-label="Picture title" value="KidPix1" maxlength="55" spellcheck="false">
+        <input id="picture-title" aria-label="Picture title" value="KidPix1" maxlength="55" spellcheck="false" readonly title="Double-click to save under another name">
         <div id="hit-layer">
           ${toolGroups.map(([id, label, ...rect]) => button(`tray:${id}`, label, ...rect, 'side')).join('')}
           ${libraryGroups.map(([id, label, ...rect]) => button(`tray:${id}`, label, ...rect, 'side')).join('')}
@@ -348,24 +348,34 @@ function showStatus(message, ms = 2200) {
   if (ms && message) notice = setTimeout(() => { status.hidden = true; }, ms);
 }
 
-function showDialog(heading, message, actions) {
+// With a name, every answer but Cancel is handed what was typed for it.
+function showDialog(heading, message, actions, { name } = {}) {
   const words = document.createElement('p');
   words.textContent = message;
   $('#dialog-body').replaceChildren(createHeading(heading), words);
+  const field = name === undefined ? null : Object.assign(document.createElement('input'), { value: name, maxLength: 55, spellcheck: false, className: 'dialog-name' });
+  if (field) { field.setAttribute('aria-label', 'Name'); $('#dialog-body').append(field); }
   const area = $('#dialog-actions');
   area.replaceChildren();
   for (const [label, run] of actions) {
     const control = document.createElement('button');
     control.className = `pack-pill${label === 'Cancel' ? ' cancel' : ''}`;
     control.textContent = label;
+    if (field && label === 'Save Picture') control.dataset.main = '';
     framePill(control);
     control.addEventListener('click', () => {
       dialog.close();
-      run?.();
+      run?.(field?.value.trim());
     });
     area.append(control);
   }
+  if (field) field.onkeydown = event => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    area.querySelector('[data-main]').click();
+  };
   if (!dialog.open) { nativeRollovers?.cancel(); dialog.showModal(); }
+  field?.select();
 }
 
 function showPicker(heading, items, onChoose) {
@@ -774,6 +784,18 @@ function readText() {
   speech.submit('TextRead', [{ ...payload, signature: JSON.stringify(payload) }]);
 }
 $('#objects').addEventListener('input', pictureChanged);
+// A double click on the title saves the picture under another name; touch and
+// the keyboard take one press, as the slide show's title does.
+const oneTap = matchMedia('(pointer: coarse)');
+title.addEventListener('mousedown', event => event.preventDefault());
+title.addEventListener('click', () => { if (oneTap.matches) activate('save-as'); });
+title.addEventListener('dblclick', () => { if (!oneTap.matches) activate('save-as'); });
+title.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); activate('save-as'); } });
+function rename(name) {
+  if (!name || name === title.value) return;
+  title.value = name;
+  title.dispatchEvent(new Event('input'));
+}
 title.addEventListener('input', pictureChanged);
 $('#objects').addEventListener('scenechange', () => { if (['text', 'grab'].includes(state.tray)) updateActionMotion(); else syncSticker(); });
 document.addEventListener('selectionchange', () => { if (state.tray === 'text') updateActionMotion(); });
@@ -1774,10 +1796,6 @@ async function restoreProject(data) {
 }
 
 async function exportStereo() {
-  if (!state.backdrop?.rightSrc) {
-    showStatus('Choose a 3D background to export a red/cyan picture.');
-    return;
-  }
   try {
     const valid = await prepareRaster();
     const left = createComposite();
@@ -1786,17 +1804,20 @@ async function exportStereo() {
     right.width = canvas.width;
     right.height = canvas.height;
     const context = right.getContext('2d');
-    const background = new Image();
-    const ink = new Image();
-    background.src = state.backdrop.rightSrc;
-    ink.src = stateImage.art;
-    await Promise.all([background.decode(), ink.decode()]);
-    context.drawImage(background, 0, 0, right.width, right.height);
-    context.drawImage(ink, 0, 0, right.width, right.height);
+    // Stickers and animations have depth of their own on any background.
+    if (state.backdrop?.rightSrc) {
+      const background = new Image();
+      const ink = new Image();
+      background.src = state.backdrop.rightSrc;
+      ink.src = stateImage.art;
+      await Promise.all([background.decode(), ink.decode()]);
+      context.drawImage(background, 0, 0, right.width, right.height);
+      context.drawImage(ink, 0, 0, right.width, right.height);
+    } else paint.renderTo(context, { includeForeground: false });
     const rightImages = await scene.rightEyeImages();
     if (!valid()) return;
     scene.draw(context, rightImages);
-    if (state.backdrop.layers?.length) await drawLayers(context, state.backdrop.layers, true);
+    if (state.backdrop?.layers?.length) await drawLayers(context, state.backdrop.layers, true);
     else paint.renderForegroundTo(context);
     if (!valid()) return;
     const lctx = left.getContext('2d');
@@ -2033,15 +2054,16 @@ const commands = {
     else if (pictureId) savePicture().catch(saveFailed);
     else commands['save-as']();
   },
-  'save-as': () => showDialog('Save Picture', 'Keep the picture on this device, save a file you can move, or export an image.', [
+  'save-as': () => showDialog('Save Picture As', 'Keep the picture on this device, save a file you can move, or export an image.', [
     ['Cancel'],
-    ['Export PNG', () => commands.export()],
-    ['Save Picture', () => savePicture({ as: true }).catch(saveFailed)],
-    ['Save to a File', () => {
+    ['Export PNG', name => { rename(name); commands.export(); }],
+    ['Save Picture', name => { rename(name); savePicture({ as: true }).catch(saveFailed); }],
+    ['Save to a File', name => {
+      rename(name);
       download(`${title.value || 'Kid Pix'}.kidpix-web`, new Blob([JSON.stringify(project())], { type: 'application/json' }));
       unsaved = false;
     }],
-  ]),
+  ], { name: title.value }),
   open: () => saveFirst('opening another one', async () => {
     const generation = pictureGeneration;
     const answer = await askDocument({ heading: 'Open Picture', entries: await savedWork.list('picture').catch(() => []), empty: 'Pictures you save appear here.', action: 'Open', other: 'From a File', remove: true });

@@ -34,8 +34,8 @@ for(const ready of [false,true])for(const action of ['tray:backgrounds','stereo'
 for(const ready of [false,true])for(const input of ['pointer','Space'])test(`semantic Export preserves held Save ${input}, ready ${ready}`,async({page})=>{
  const release=await prepare(page,{exportReady:ready});
  try{
-  await hold(page,'save',input);await button(page,'stereo').evaluate(b=>b.click());
-  await expect(page.locator('#status')).toContainText('Choose a 3D background');
+  await hold(page,'save',input);const saved=page.waitForEvent('download');await button(page,'stereo').evaluate(b=>b.click());
+  await saved;
   await expect(page.locator('dialog')).not.toBeVisible();expect(await page.evaluate(()=>commands)).toEqual(['stereo']);
   await lift(page,input);await expect(page.locator('dialog')).toBeVisible({timeout:1000});
   expect(await page.evaluate(()=>commands)).toEqual(['stereo','save']);
@@ -44,8 +44,8 @@ for(const ready of [false,true])for(const input of ['pointer','Space'])test(`sem
 for(const input of ['pointer','Space'])test(`semantic Export preserves held Backgrounds ${input}`,async({page})=>{
  const release=await prepare(page);
  try{
-  await hold(page,'tray:backgrounds',input);await button(page,'stereo').evaluate(b=>b.click());
-  await expect(page.locator('#status')).toContainText('Choose a 3D background');
+  await hold(page,'tray:backgrounds',input);const saved=page.waitForEvent('download');await button(page,'stereo').evaluate(b=>b.click());
+  await saved;
   await expect(heldActor(page,'tray:backgrounds')).toHaveAttribute('data-state','1');
   await lift(page,input);await expect(button(page,'tray:backgrounds')).toHaveAttribute('aria-pressed','true');
   expect(await page.evaluate(()=>commands)).toEqual(['stereo','tray:backgrounds']);

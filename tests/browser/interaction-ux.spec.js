@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { setTitle } from './title.js';
 
 // Native guide expectations and browser-only UX policy are distinguished in
 // docs/audits/interaction-ux.md. No native runtime parity is claimed here.
@@ -69,19 +70,24 @@ test.afterEach(async ({ page }) => {
   expect(page.uxErrors, 'Uncaught browser errors and missing requested assets').toEqual([]);
 });
 
-test('keyboard focus reaches chrome controls and title selection/copy/paste stays inside the editor', async ({ page, context }) => {
+test('keyboard focus reaches chrome controls, and a name can be edited, copied and pasted', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await title(page).fill('Picture Alpha');
-  await title(page).press('Home');
-  await title(page).press('Shift+End');
-  expect(await title(page).evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd))).toBe('Picture Alpha');
-  await title(page).press('ControlOrMeta+c');
+  await title(page).press('Enter');
+  const name = page.getByRole('textbox', { name: 'Name', exact: true });
+  await expect(name).toBeFocused();
+  await name.fill('Picture Alpha');
+  await name.press('Home');
+  await name.press('Shift+End');
+  expect(await name.evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd))).toBe('Picture Alpha');
+  await name.press('ControlOrMeta+c');
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Picture Alpha');
   await page.keyboard.insertText('Beta');
-  await expect(title(page)).toHaveValue('Beta');
-  await title(page).press('ControlOrMeta+a');
-  await title(page).press('ControlOrMeta+v');
-  await expect(title(page)).toHaveValue('Picture Alpha');
+  await expect(name).toHaveValue('Beta');
+  await name.press('ControlOrMeta+a');
+  await name.press('ControlOrMeta+v');
+  await expect(name).toHaveValue('Picture Alpha');
+  await page.keyboard.press('Escape');
+  await expect(name).toHaveCount(0);
   await title(page).press('Tab');
   await expect(button(page, 'Drawing Tools')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -255,7 +261,7 @@ test('modal Cancel and Escape preserve edits while background controls stay out 
   await marker(page);
   await stroke(page);
   const drawn = await ink(page);
-  await title(page).fill('Unfinished picture');
+  await setTitle(page, 'Unfinished picture');
   await addText(page, 'Draft remains');
   for (const dismissal of ['Cancel', 'Escape']) {
     const trigger = button(page, 'Create New Picture');
@@ -296,7 +302,7 @@ test('modal Cancel and Escape preserve edits while background controls stay out 
 
 test('paper, color and menu popup dismissal preserve the edited picture', async ({ page }) => {
   await addText(page, 'Do not lose this edit');
-  await title(page).fill('Popup draft');
+  await setTitle(page, 'Popup draft');
   const before = await ink(page);
   await button(page, 'Paper Texture Canister').click();
   await expect(page.locator('#paper-picker')).toBeVisible();

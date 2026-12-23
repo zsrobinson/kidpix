@@ -80,9 +80,9 @@ for(const choice of ['Cancel','Save to a File','Export PNG'])test(`Save dialog $
  else{const download=page.waitForEvent('download');await page.locator('#dialog-actions').getByRole('button',{name:choice,exact:true}).click();expect((await download).suggestedFilename()).toMatch(choice==='Save to a File'?/\.kidpix-web$/:/\.png$/);}
  await expect(actor(page,'save')).toHaveAttribute('data-state','0');
 });
-test('Export rejects missing right background without opening Save or downloading PNG',async({page})=>{
- let downloads=0;page.on('download',()=>downloads++);await button(page,'export').click();
- await expect(page.locator('#status')).toContainText('Choose a 3D background');expect(downloads).toBe(0);await expect(page.locator('dialog')).not.toBeVisible();
+test('Export makes a 3D picture on any background without opening Save',async({page})=>{
+ const saved=page.waitForEvent('download');await button(page,'export').click();
+ expect((await saved).suggestedFilename()).toBe('KidPix1 3D.png');await expect(page.locator('dialog')).not.toBeVisible();
  await expect(actor(page,'export')).toHaveAttribute('data-state','0');
 });
 for(const failure of ['throw','reject'])test(`stereo ${failure} preserves failure status and cannot reclaim a newer contact`,async({page})=>{

@@ -73,15 +73,6 @@ test('chrome dragging avoids selection and image ghosts while text editing and l
   await page.mouse.up();
   expect(await page.evaluate(() => window.getSelection().toString())).toBe('');
   expect(await page.evaluate(() => window.chromeDrags)).toEqual([]);
-  const title = page.getByRole('textbox', { name: 'Picture title', exact: true });
-  await title.fill('Selectable title');
-  await title.press('Home');
-  await title.press('Shift+End');
-  expect(await title.evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd))).toBe('Selectable title');
-  await title.press('ArrowRight');
-  await title.press('!');
-  await expect(title).toHaveValue('Selectable title!');
-
   await button(page, 'Text Tools').click();
   await click(page, 350, 230);
   const editable = page.getByLabel('Picture text', { exact: true });

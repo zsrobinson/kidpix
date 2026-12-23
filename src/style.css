@@ -111,6 +111,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   color: var(--led);
   background: transparent;
   border: 0;
+  cursor: inherit;
+  touch-action: manipulation;
 }
 #tray-art { position: absolute; left: 113px; top: 608px; width: 817px; height: 168px; object-fit: fill; pointer-events: none; }
 #tray-bed {
@@ -305,6 +307,7 @@ select { min-width: 0; }
 #dialog::backdrop { background: none; }
 #dialog-body { margin: -44px -44px 0; }
 #dialog-body p { margin: 0 0 8px; }
+#dialog-body .dialog-name { display: block; box-sizing: border-box; width: 60%; margin: 0 auto 10px; padding: 4px 8px; border: 1px solid #7d8794; border-radius: 3px; color: #222; background: #fff; font: 16px/22px 'Lucida Grande', 'Lucida Sans Unicode', Verdana, sans-serif; }
 #dialog-body .pack-heading { position: static; margin-bottom: 14px; }
 #dialog-actions { margin: 0 -56px -44px; padding-top: 10px; display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 8px; }
 #slides { position: absolute; inset: 0; }

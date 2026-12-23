@@ -4,6 +4,16 @@ Modern iPad Safari is the target baseline. Drawing uses Pointer Events and works
 with pen, mouse or finger; pressure is optional. The browser build includes no
 Pencil-specific hardware detection or accessory settings.
 
+## Library items and pictures
+
+A finger or Pencil drags a library item from its tray; HTML drag and drop stays
+for a mouse. The item under the finger has the size it will land with. A tap on
+the page places the selected sticker, animation or movie. Export PNG opens the
+share sheet on touch devices that support it.
+
+The open picture and slide show are saved in IndexedDB shortly after each change
+and when the page is hidden, never in the middle of a stroke.
+
 ## Gesture ownership
 
 The first active drawing, object-drag, recorded-path or Stamp Editor contact owns

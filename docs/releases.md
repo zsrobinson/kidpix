@@ -2,6 +2,16 @@
 
 The current public build identifies its version, source revision and build time at [version.json](https://kidpix.zsrobinson.com/version.json). About also displays the version. Release validation includes the built-app browser suite and a repeat against the public site.
 
+## 0.31.0
+
+- Bring back the vacuum's large hose, which sprays across the page while it washes. Its position comes from matching the tank in its artwork to the resting tank; see [the measurements](audits/firehose-hose.md).
+- Drag stickers, animations, backgrounds, sounds and movies onto the page with a finger or Pencil. Tapping the page places the selected sticker, animation or movie. Backgrounds replace the drawing, so they still need a drag or double-tap.
+- Keep the open picture and slide show in the browser, so a reload or a discarded tab returns to them.
+- Play brush sounds through Web Audio and keep every drawing surface in the same memory, to reduce work during a stroke. The effect on a physical iPad is not measured.
+- Release each interface sound's media player when it finishes, and stop a stalled sound from holding its animation. This addresses possible causes of animations stopping in a page left open; the reported cause is not confirmed.
+- Move placed objects without rebuilding the others. Offer Save Image through the share sheet on touch devices. Add a Home Screen icon and full-screen launch.
+- Stop development and test loads from requesting the visit counter.
+
 ## 0.30.0
 
 - Add 25 original font families using 28 unchanged recovered TrueType faces. Preserve the four existing font choices, default Chalkboard/32px, and unknown saved font identities. Load only the selected or referenced faces; exclude the malformed Tabloid face.

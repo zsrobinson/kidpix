@@ -1,5 +1,7 @@
 # KID PIX 3D web feasibility build
 
+[Where things stand](docs/status.md) is the short summary.
+
 The Paint Zone and Slide Show run in the browser. The build uses static files, and the app loads original artwork and media on demand. The installer stays local.
 
 ## Run it
@@ -11,7 +13,7 @@ npm ci
 npm run dev
 ```
 
-Open [the local Paint Zone](http://localhost:5173/). Use the arrow above the editor to open the File, Edit, Paint Zone, and Help menus. The paint tools run immediately. The original library buttons open their category and item trays. Select a thumbnail, then double-click it, press Return, or drag it onto the page. Select a rubber stamp and click the page to stamp it.
+Open [the local Paint Zone](http://localhost:5173/). Use the arrow above the editor to open the File, Edit, Paint Zone, and Help menus. The paint tools run immediately. The original library buttons open their category and item trays. Drag a thumbnail onto the page, double-click it, or press Return. With a sticker, animation or movie selected, clicking the page also places it there. The open picture is kept in the browser and returns after a reload. Select a rubber stamp and click the page to stamp it.
 
 ## Import the trial on macOS
 
